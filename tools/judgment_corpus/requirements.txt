@@ -1,0 +1,5 @@
+beautifulsoup4==4.13.4
+numpy==2.3.5
+PyMuPDF==1.27.2.3
+pyarrow==22.0.0
+requests==2.32.3

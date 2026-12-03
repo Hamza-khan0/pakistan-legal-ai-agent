@@ -12,6 +12,8 @@ The [data folder guide](data/Start%20Here.md) explains where to find the cleaned
 
 ## Planned development
 
+The [judgment corpus guide](docs/data/pakistan-judgments.md) covers the case library, sources, reproducible collection pipeline and first supervised issue-discovery examples.
+
 1. Build a small, source-traceable corpus of Pakistani statutes and judgments.
 2. Benchmark keyword and semantic search against lawyer-reviewed research questions.
 3. Develop Pragmatics-Aware Hybrid Retrieval-Augmented Generation (PH-RAG) to surface implicit legal issues, rank authorities by applicability, and check evidence coverage.
