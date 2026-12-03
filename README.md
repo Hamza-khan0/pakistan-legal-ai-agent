@@ -4,9 +4,11 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
-Architecture defined. Implementation and evaluation are planned.
+Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. Model implementation and evaluation are planned.
 
 Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
+
+The [legal corpus guide](docs/data/pakistan-laws.md) documents the preparation commands, data format, and annotation requirements for Model 1.
 
 ## Planned development
 
