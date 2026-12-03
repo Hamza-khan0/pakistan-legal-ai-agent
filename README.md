@@ -1,0 +1,17 @@
+# Pakistan Legal AI Agent
+
+A research project for an AI assistant that helps lawyers investigate Pakistani legal questions, find supporting and adverse authorities, and prepare source-backed analyses for review.
+
+## Project status
+
+Architecture defined. Implementation and evaluation are planned.
+
+Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
+
+## Planned development
+
+1. Build a small, source-traceable corpus of Pakistani statutes and judgments.
+2. Benchmark keyword and semantic search against lawyer-reviewed research questions.
+3. Develop Pragmatics-Aware Hybrid Retrieval-Augmented Generation (PH-RAG) to surface implicit legal issues, rank authorities by applicability, and check evidence coverage.
+4. Add specialist reasoning and drafting agents with citation and argument verification.
+5. Compare the system against retrieval baselines and measure issue discovery, citation accuracy, and unsupported claims.
