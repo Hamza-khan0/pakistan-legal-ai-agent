@@ -18,9 +18,9 @@ The pipeline accepts the split archives with their shared `Document_Index.csv` a
 
 ```powershell
 $archiveFolder = "C:/path/to/archives"
-$ocrWeights = "C:/path/to/tessdata"
-$work = "data/pakistan_laws/work"
-$output = "data/pakistan_laws/v1"
+$work = "data/Pakistani Laws/Data Preparation Files"
+$ocrWeights = "$work/OCR Language Files"
+$output = "data/Pakistani Laws/Cleaned Laws - Version 1"
 
 python -m pip install -r tools/law_corpus/requirements.txt
 
@@ -33,7 +33,7 @@ python -m tools.law_corpus.build --work $work --output $output
 python -m tools.law_corpus.verify $output
 ```
 
-Ingest resumes at completed PDF checkpoints. Checkpoints are tied to archive fingerprints, extraction revision, and tool versions. A build verifies a staging directory before moving it to the requested output path. Use a new output directory for a different dataset version. The local corpus and OCR weights are ignored by Git.
+Ingest resumes from the saved files in `Saved PDF Text`. Each `Extraction Run` folder has an ID based on the archive checksums, extraction revision, and tool versions. A build verifies a staging directory before moving it to the requested output path. Use a new output directory for a different dataset version. The local corpus and OCR weights are ignored by Git. Open the [data folder guide](../../data/Start%20Here.md) for a plain-English map.
 
 ## What the pipeline changes
 

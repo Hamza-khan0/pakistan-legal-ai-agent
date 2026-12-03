@@ -8,7 +8,7 @@ Architecture defined. The first data preparation milestone builds a source-linke
 
 Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
 
-The [legal corpus guide](docs/data/pakistan-laws.md) documents the preparation commands, data format, and annotation requirements for Model 1.
+The [data folder guide](data/Start%20Here.md) explains where to find the cleaned laws and training files. The [legal corpus guide](docs/data/pakistan-laws.md) documents the preparation commands, data format, and annotation requirements for Model 1.
 
 ## Planned development
 

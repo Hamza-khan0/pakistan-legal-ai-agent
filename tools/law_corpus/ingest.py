@@ -206,13 +206,14 @@ def main():
         "archives": archives,
     }
     profile_id = sha256(json.dumps(profile, sort_keys=True).encode("utf-8"))[:20]
-    cache = args.work / "page_cache" / profile_id
+    cache_folder = Path("Saved PDF Text") / f"Extraction Run {profile_id}"
+    cache = args.work / cache_folder
     cache.mkdir(parents=True, exist_ok=True)
     archive_paths = {path.name: str(path.resolve()) for path in args.archives}
     jobs = []
     cache_counts = Counter()
     for source in sources:
-        source["cache_file"] = f"page_cache/{profile_id}/{source['document_id']}.jsonl"
+        source["cache_file"] = (cache_folder / f"{source['document_id']}.jsonl").as_posix()
         cache_path = args.work / source["cache_file"]
         if cache_path.exists():
             cache_counts["cached"] += 1
