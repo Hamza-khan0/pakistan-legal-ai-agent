@@ -1,5 +1,7 @@
 # Start here
 
+For **Model 1 training**, open **Model 1 Training Data → Release 1 → training.json**. The [dataset guide](../docs/data/model-1-training.md) explains the real and synthetic records, labels, source links, split policy and limitations.
+
 For **cases decided by courts**, open **Pakistani Court Judgments → Cleaned Judgments - Version 1**. For the first custom model, open **Model 1 - Facts and Research Issues** inside that folder. The [judgment corpus guide](../docs/data/pakistan-judgments.md) explains how to read an example and which labels need legal review.
 
 Open **Pakistani Laws → Cleaned Laws - Version 1** for the finished dataset. Open **Pakistani Laws → Cleaned Laws - Version 1 → training** when you need the three files for a model run.
