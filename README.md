@@ -4,7 +4,7 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
-Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. Model implementation and evaluation are planned.
+Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. The Model 1 notebook implements the BERT and DistilBERT training pipeline. Supervised legal training and evaluation are pending.
 
 Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
 
@@ -12,7 +12,7 @@ The [data folder guide](data/Start%20Here.md) explains where to find the cleaned
 
 ## Planned development
 
-The [Model 1 design](docs/models/model-1-legal-issue-discovery.md) specifies the pretrained backbone, issue-ranking task, training labels and evaluation plan.
+The [Model 1 design](docs/models/model-1-legal-issue-discovery.md) links to the Colab notebook and describes the dual encoders, pragmatic cross-attention, four prediction heads and training data contract.
 
 The [judgment corpus guide](docs/data/pakistan-judgments.md) covers the case library, sources, reproducible collection pipeline and first supervised issue-discovery examples.
 

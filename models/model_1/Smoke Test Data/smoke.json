@@ -1,0 +1,450 @@
+{
+  "schema_version": 1,
+  "purpose": "synthetic_smoke",
+  "label_catalog": {
+    "domains": [
+      "property",
+      "employment"
+    ],
+    "implicit_issues": [
+      "authority_to_sell",
+      "notice"
+    ],
+    "possible_remedies": [
+      "interim_relief",
+      "service_review"
+    ],
+    "missing_facts": [
+      "title_record",
+      "notice_date"
+    ]
+  },
+  "records": [
+    {
+      "id": "train-0",
+      "family_id": "fiction-train-0",
+      "split": "train",
+      "facts": "Fictional file train 0. A relative advertised a shared house for sale.",
+      "context": {
+        "objective": "Prevent the proposed sale.",
+        "jurisdiction": "Sindh",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "property"
+          ],
+          "negative": []
+        },
+        "implicit_issues": {
+          "positive": [
+            "authority_to_sell"
+          ],
+          "negative": []
+        },
+        "possible_remedies": {
+          "positive": [
+            "interim_relief"
+          ],
+          "negative": []
+        },
+        "missing_facts": {
+          "positive": [
+            "title_record"
+          ],
+          "negative": []
+        }
+      }
+    },
+    {
+      "id": "train-1",
+      "family_id": "fiction-train-1",
+      "split": "train",
+      "facts": "Fictional file train 1. An employee received a dismissal letter.",
+      "context": {
+        "objective": "Challenge the dismissal.",
+        "jurisdiction": "Federal",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "employment"
+          ],
+          "negative": [
+            "property"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "notice"
+          ],
+          "negative": [
+            "authority_to_sell"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "service_review"
+          ],
+          "negative": [
+            "interim_relief"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "notice_date"
+          ],
+          "negative": [
+            "title_record"
+          ]
+        }
+      }
+    },
+    {
+      "id": "train-2",
+      "family_id": "fiction-train-2",
+      "split": "train",
+      "facts": "Fictional file train 2. A relative advertised a shared house for sale.",
+      "context": {
+        "objective": "Prevent the proposed sale.",
+        "jurisdiction": "Sindh",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "property"
+          ],
+          "negative": [
+            "employment"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "authority_to_sell"
+          ],
+          "negative": [
+            "notice"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "interim_relief"
+          ],
+          "negative": [
+            "service_review"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "title_record"
+          ],
+          "negative": [
+            "notice_date"
+          ]
+        }
+      }
+    },
+    {
+      "id": "train-3",
+      "family_id": "fiction-train-3",
+      "split": "train",
+      "facts": "Fictional file train 3. An employee received a dismissal letter.",
+      "context": {
+        "objective": "Challenge the dismissal.",
+        "jurisdiction": "Federal",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "employment"
+          ],
+          "negative": [
+            "property"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "notice"
+          ],
+          "negative": [
+            "authority_to_sell"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "service_review"
+          ],
+          "negative": [
+            "interim_relief"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "notice_date"
+          ],
+          "negative": [
+            "title_record"
+          ]
+        }
+      }
+    },
+    {
+      "id": "train-4",
+      "family_id": "fiction-train-4",
+      "split": "train",
+      "facts": "Fictional file train 4. A relative advertised a shared house for sale.",
+      "context": {
+        "objective": "Prevent the proposed sale.",
+        "jurisdiction": "Sindh",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "property"
+          ],
+          "negative": [
+            "employment"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "authority_to_sell"
+          ],
+          "negative": [
+            "notice"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "interim_relief"
+          ],
+          "negative": [
+            "service_review"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "title_record"
+          ],
+          "negative": [
+            "notice_date"
+          ]
+        }
+      }
+    },
+    {
+      "id": "train-5",
+      "family_id": "fiction-train-5",
+      "split": "train",
+      "facts": "Fictional file train 5. An employee received a dismissal letter.",
+      "context": {
+        "objective": "Challenge the dismissal.",
+        "jurisdiction": "Federal",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "employment"
+          ],
+          "negative": [
+            "property"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "notice"
+          ],
+          "negative": [
+            "authority_to_sell"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "service_review"
+          ],
+          "negative": [
+            "interim_relief"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "notice_date"
+          ],
+          "negative": [
+            "title_record"
+          ]
+        }
+      }
+    },
+    {
+      "id": "validation-0",
+      "family_id": "fiction-validation-0",
+      "split": "validation",
+      "facts": "Fictional file validation 0. A relative advertised a shared house for sale.",
+      "context": {
+        "objective": "Prevent the proposed sale.",
+        "jurisdiction": "Sindh",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "property"
+          ],
+          "negative": []
+        },
+        "implicit_issues": {
+          "positive": [
+            "authority_to_sell"
+          ],
+          "negative": []
+        },
+        "possible_remedies": {
+          "positive": [
+            "interim_relief"
+          ],
+          "negative": []
+        },
+        "missing_facts": {
+          "positive": [
+            "title_record"
+          ],
+          "negative": []
+        }
+      }
+    },
+    {
+      "id": "validation-1",
+      "family_id": "fiction-validation-1",
+      "split": "validation",
+      "facts": "Fictional file validation 1. An employee received a dismissal letter.",
+      "context": {
+        "objective": "Challenge the dismissal.",
+        "jurisdiction": "Federal",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "employment"
+          ],
+          "negative": [
+            "property"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "notice"
+          ],
+          "negative": [
+            "authority_to_sell"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "service_review"
+          ],
+          "negative": [
+            "interim_relief"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "notice_date"
+          ],
+          "negative": [
+            "title_record"
+          ]
+        }
+      }
+    },
+    {
+      "id": "test-0",
+      "family_id": "fiction-test-0",
+      "split": "test",
+      "facts": "Fictional file test 0. A relative advertised a shared house for sale.",
+      "context": {
+        "objective": "Prevent the proposed sale.",
+        "jurisdiction": "Sindh",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "property"
+          ],
+          "negative": []
+        },
+        "implicit_issues": {
+          "positive": [
+            "authority_to_sell"
+          ],
+          "negative": []
+        },
+        "possible_remedies": {
+          "positive": [
+            "interim_relief"
+          ],
+          "negative": []
+        },
+        "missing_facts": {
+          "positive": [
+            "title_record"
+          ],
+          "negative": []
+        }
+      }
+    },
+    {
+      "id": "test-1",
+      "family_id": "fiction-test-1",
+      "split": "test",
+      "facts": "Fictional file test 1. An employee received a dismissal letter.",
+      "context": {
+        "objective": "Challenge the dismissal.",
+        "jurisdiction": "Federal",
+        "procedural_stage": "Initial consultation"
+      },
+      "labels": {
+        "domains": {
+          "positive": [
+            "employment"
+          ],
+          "negative": [
+            "property"
+          ]
+        },
+        "implicit_issues": {
+          "positive": [
+            "notice"
+          ],
+          "negative": [
+            "authority_to_sell"
+          ]
+        },
+        "possible_remedies": {
+          "positive": [
+            "service_review"
+          ],
+          "negative": [
+            "interim_relief"
+          ]
+        },
+        "missing_facts": {
+          "positive": [
+            "notice_date"
+          ],
+          "negative": [
+            "title_record"
+          ]
+        }
+      }
+    }
+  ]
+}
