@@ -2,6 +2,16 @@
 
 The [original architecture](../../Pakistan%20Legal%20AI%20System%20Diagram.html) gives Model 2 the facts, a legal hypothesis and a candidate authority. It learns factual applicability, legal ingredient matching, exceptions or conflicts, supporting or adverse stance, and relative applicability. This pilot includes an evidence link from a fact phrase to a source excerpt.
 
+## Train the reranker in Colab
+
+The [Model 2 notebook](../../models/model_2/Model%202%20-%20Legal%20Applicability%20Reranker.ipynb) uses two independently initialized pretrained BERT encoders, two bidirectional cross-attention blocks, four classifier heads, a ranking score and token-level evidence alignment. The default freezes BERT below its top two layers and fine-tunes those layers and the custom heads. It runs for 10 epochs and 380 training steps with the current release. Select a T4 runtime and run all cells.
+
+The notebook reads **My Drive → Pakistan Legal AI → Model 2 → Data → model2-release-1.zip**. The local Colab copy under **Model 2 Training Data → Colab** includes the verified ZIP and provisions a missing Drive copy when it runs. The ZIP contains the tables plus the existing verification manifests.
+
+Epoch and step bars show progress, training loss and learning rate. Validation nDCG@3 selects the inference export and the notebook records pair accuracy, evidence hits and each head's accuracy with the corresponding counts. The run saves checksummed weights, optimizer, scheduler, FP16 scaler, random number state and step position every 20 steps and at epoch end. Resume with the same run ID, dataset and settings. The default run folder contains **Inference**, **validation-history.json**, **test-metrics.json** and the resumable checkpoint generations.
+
+The local CPU smoke run uses reduced BERT encoders and a subset of the actual release. It exercises 10 short epochs, fallback after a simulated damaged checkpoint, deterministic resume, SafeTensors export and reranking. Full-size T4 training and the resulting model's held-out performance are separate from this smoke run.
+
 ## What the existing corpus supplies
 
 The project has 15,153 distinct judgment and order texts and 61,941 statutory reference passages. Those releases supply candidate authorities and source locations. The Model 1 release teaches issue discovery from an intake. Its labels do not say which retrieved authority should outrank another or whether an authority supports or cuts against a specific hypothesis.
