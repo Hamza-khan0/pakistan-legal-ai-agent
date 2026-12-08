@@ -45,6 +45,48 @@ FBR = {
     "tax_delay": (383, r"171\.\s*Additional payment for delayed refunds"),
 }
 
+# The catalogue clips at PDF page boundaries. These provisions require the
+# continuation to expose the condition or exception used by the annotations.
+CONTINUATIONS = {
+    "police_statement": (90, "Provided further"),
+    "bail_presence": (174, "499. Bond"),
+    "attestation": (44, "80. Proof"),
+}
+
+EVIDENCE_ANCHORS = {
+    "bailable": "is prepared at any time",
+    "nonbailable": "but he shall not be so released",
+    "further_inquiry": "but that there are sufficient grounds for further inquiry",
+    "bail_presence": "any person who is not in custody or is not present in Court",
+    "signature": "the signature or the handwriting of so much",
+    "attestation": "it shall not be used as evidence until two attesting witnesses",
+    "primary": "Documents must be proved by primary evidence",
+    "secondary_possession": "and when after the notice mentioned in Article 77",
+    "secondary_loss": "when the original has been destroyed or lost",
+    "dishonour": "makes default in payment upon being duly required",
+    "nonacceptance": "makes default in acceptance",
+    "excused_presentment": "if, after maturity, with knowledge",
+    "notice_dishonour": "must give notice that the instrument has been so dishonoured",
+    "injunction": "grant a temporary injunction",
+    "receiver": "appoint a receiver of any property",
+    "execution_court": "by the Court which passed it",
+    "transfer_decree": "actually and voluntarily resides or carries on business",
+    "execution_sale": "Where no application is made under rule 89",
+    "police_detention": "exceed twenty-four hours",
+    "police_witness": "may examine orally any person supposed",
+    "police_statement": "if duly proved, may be used to contradict such witness",
+    "magistrate_statement": "record any statement or confession made to him",
+    "shc_identification": "his belated nomination without a proper judicial identification parade",
+    "shc_instigation": "remains a matter for determination at the trial",
+    "shc_attestation": "And mere production of one",
+    "shc_loss": "Trial courts must give reasons",
+    "shc_production_notice": "when, after the notice mentioned in Article 77",
+    "tax_return": "(a) every company",
+    "tax_amend": "the Commissioner may amend an assessment order",
+    "tax_advance": "This section does not apply to an individual",
+    "tax_refund": "A taxpayer who has paid tax in excess",
+    "tax_delay": "Where a refund due to a taxpayer is not paid",
+}
 # Stop before the following section, editorial matter, or irrelevant material.
 END_BEFORE = {
     "bailable": "Provided, further",

@@ -1,6 +1,6 @@
 # Start here
 
-For **Model 2**, open **Model 2 Training Data → Pilot 1**. The [applicability dataset guide](../docs/data/model-2-training.md) describes the supervised labels, ranking pairs and source checks.
+For **Model 2**, open **Model 2 Training Data → Release 1**. The [applicability dataset guide](../docs/data/model-2-training.md) describes the supervised labels, ranking pairs and source checks.
 
 For **Model 1 training**, open **Model 1 Training Data → Release 1 → training.json**. The [dataset guide](../docs/data/model-1-training.md) explains the real and synthetic records, labels, source links, split policy and limitations.
 

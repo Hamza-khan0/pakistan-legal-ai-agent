@@ -8,7 +8,13 @@ from pathlib import Path
 import re
 
 from .annotations import FACT_SOURCES, QUERIES
-from .authorities import END_BEFORE, FBR, FBR_FILE, FBR_SHA256, FBR_URL, JUDGMENTS, LOCAL
+from .authorities import (
+    CONTINUATIONS, END_BEFORE, EVIDENCE_ANCHORS, FBR, FBR_FILE, FBR_SHA256,
+    FBR_URL, JUDGMENTS, LOCAL,
+)
+from .release_annotations import ALIGNMENT_OVERRIDES
+from .release_annotations import FACT_SOURCES as RELEASE_FACT_SOURCES
+from .release_annotations import QUERIES as RELEASE_QUERIES
 
 ROOT = Path(__file__).resolve().parents[2] / "data"
 OUT = ROOT / "Model 2 Training Data"
@@ -44,13 +50,14 @@ def add(out, key, text, start, limit, title, group, source):
                 "text": excerpt, "source": source, "source_char_span": [start, start + len(excerpt)]}
 
 
-def authorities():
+def authorities(fact_sources, expanded):
     import fitz
     import requests
 
     out = {}
     index = {r["document_id"]: r for r in rows(LAWS / "documents.jsonl")}
     wanted = {"pk-passage-" + suffix: [] for suffix, _ in LOCAL.values()}
+    continuation_map = defaultdict(list)
     for key, (suffix, anchor) in LOCAL.items():
         wanted["pk-passage-" + suffix].append((key, anchor))
     for row in rows(LAWS / "passages.jsonl"):
@@ -60,13 +67,40 @@ def authorities():
         doc = index[row["document_id"]]
         text = flatten(row["text"])
         for key, anchor in wanted[pid]:
+            if expanded and key in CONTINUATIONS:
+                next_page, _ = CONTINUATIONS[key]
+                continuation_map[(doc["document_id"], next_page)].append((key, anchor, row["page"], text))
+                continue
             add(out, key, text, text.index(anchor), 260, doc["title"], pid,
                 {"kind": "statute", "document_id": doc["document_id"], "passage_id": pid,
                  "pdf_page_1_based": row["page"], "url": doc["source_url"],
                  "offset_basis": "whitespace-normalized catalogue passage"})
+    if continuation_map:
+        for row in rows(LAWS / "pages.jsonl"):
+            key = (row["document_id"], row["page"])
+            for aid, anchor, first_page, opening in continuation_map.pop(key, []):
+                following = flatten(row["text"])
+                next_page, end_anchor = CONTINUATIONS[aid]
+                first_part = opening[opening.index(anchor):]
+                if next_page == first_page:
+                    following = following[following.index(anchor):]
+                    first_part = ""
+                second_part = following[:following.index(end_anchor)].strip()
+                doc = index[row["document_id"]]
+                text = flatten(first_part + " " + second_part)
+                add(out, aid, text, 0, len(text.split()), doc["title"],
+                    "pk-passage-" + LOCAL[aid][0],
+                    {"kind": "statute", "document_id": row["document_id"],
+                     "passage_id": "pk-passage-" + LOCAL[aid][0],
+                     "pdf_page_1_based": first_page, "pdf_pages_1_based": sorted({first_page, next_page}),
+                     "url": doc["source_url"],
+                     "offset_basis": "normalized PDF excerpt starting at the provision heading"})
+            if not continuation_map:
+                break
+        assert not continuation_map
     wanted = {prefix: (key, anchor) for key, (prefix, anchor) in JUDGMENTS.items()}
     facts_lookup = {}
-    fact_prefixes = set(FACT_SOURCES.values())
+    fact_prefixes = set(fact_sources.values())
     for row in rows(CASES / "judgments.jsonl"):
         prefix = row["judgment_id"][:16]
         if prefix in fact_prefixes:
@@ -104,17 +138,28 @@ def authorities():
     return out, facts_lookup
 
 
-def build():
-    refs, facts_lookup = authorities()
+def clause_span(text, anchor):
+    start = text.index(anchor)
+    tail = text[start:]
+    words = list(re.finditer(r"\S+", tail))
+    limit = words[min(40, len(words)) - 1].end()
+    stop = re.search(r"[.;](?=\s|\Z)", tail[:limit])
+    return [start, start + (stop.end() if stop else limit)]
+
+
+def build(expanded=False):
+    annotations = QUERIES + RELEASE_QUERIES if expanded else QUERIES
+    sources = FACT_SOURCES | RELEASE_FACT_SOURCES if expanded else FACT_SOURCES
+    refs, facts_lookup = authorities(sources, expanded)
     query_rows, pair_rows, comparisons = [], [], []
     ids = set()
     group_splits = defaultdict(set)
     counts = defaultdict(Counter)
-    for qid, split, facts, hypothesis, annotations in QUERIES:
-        assert qid not in ids and len({x[0] for x in annotations}) == len(annotations)
+    for qid, split, facts, hypothesis, labeled_candidates in annotations:
+        assert qid not in ids and len({x[0] for x in labeled_candidates}) == len(labeled_candidates)
         assert split in {"train", "validation", "test"}
         ids.add(qid)
-        fact_source = facts_lookup.get(FACT_SOURCES.get(qid))
+        fact_source = facts_lookup.get(sources.get(qid))
         if fact_source:
             assert fact_source["family_id"] not in {r["source_group"] for r in refs.values()}
             group_splits[fact_source["family_id"]].add(split)
@@ -122,16 +167,21 @@ def build():
                            "origin": "judgment-derived" if fact_source else "authored hypothetical",
                            "fact_source": fact_source, "lawyer_reviewed": False})
         current = []
-        for aid, grade, factual, ingredients, exceptions, stance, fact_anchor, rationale in annotations:
+        for aid, grade, factual, ingredients, exceptions, stance, fact_anchor, rationale in labeled_candidates:
             ref = refs[aid]
             group_splits[ref["source_group"]].add(split)
             assert grade in (0, 1, 2) and (grade == 2) == bool(fact_anchor)
             alignments = []
             if fact_anchor:
                 start = facts.index(fact_anchor)
+                authority_span = [0, len(ref["text"])]
+                granularity = "fact phrase to authority excerpt"
+                if expanded:
+                    marker = ALIGNMENT_OVERRIDES.get((qid, aid), EVIDENCE_ANCHORS[aid])
+                    authority_span = clause_span(ref["text"], marker)
+                    granularity = "fact phrase to authority clause"
                 alignments = [{"facts_char_span": [start, start + len(fact_anchor)],
-                               "authority_char_span": [0, len(ref["text"])],
-                               "granularity": "fact phrase to authority excerpt"}]
+                               "authority_char_span": authority_span, "granularity": granularity}]
             pair = {"id": f"{qid}/{aid}", "query_id": qid, "authority_id": aid, "split": split,
                     "applicability_grade": grade, "factual_applicability": factual,
                     "legal_ingredient_matching": ingredients, "exception_or_conflict": exceptions,
@@ -161,13 +211,15 @@ def build():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=OUT / "Pilot 1")
+    parser.add_argument("--pilot", action="store_true", help="Rebuild the historical pilot.")
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()
-    queries, refs, pairs, ranking, counts = build()
-    args.output.mkdir(parents=True, exist_ok=True)
+    output = args.output or OUT / ("Pilot 1" if args.pilot else "Release 1")
+    queries, refs, pairs, ranking, counts = build(expanded=not args.pilot)
+    output.mkdir(parents=True, exist_ok=True)
     files = {}
     for name, data in (("queries",queries), ("authorities",refs), ("candidate-pairs",pairs), ("ranking-comparisons",ranking)):
-        path = args.output / f"{name}.jsonl"
+        path = output / f"{name}.jsonl"
         with path.open("w", encoding="utf-8", newline="\n") as stream:
             for row in data:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -177,7 +229,7 @@ def main():
               "authority_types": Counter(r["source"]["kind"] for r in refs),
               "query_origins": Counter(r["origin"] for r in queries),
               "review": "Assistant-authored pilot annotations, pending Pakistani lawyer review"}
-    (args.output / "verification-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (output / "verification-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
 
 

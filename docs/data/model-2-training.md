@@ -8,7 +8,7 @@ The project has 15,153 distinct judgment and order texts and 61,941 statutory re
 
 The pilot uses provisions from the Criminal Procedure Code, Qanun-e-Shahadat Order, Negotiable Instruments Act and Code of Civil Procedure in the local release. It uses five cited [Sindh High Court decisions](https://caselaw.shc.gov.pk/caselaw/public/home) as candidate authorities and four separate decisions as intake sources. The builder also uses a fresh [official FBR compilation of the Income Tax Ordinance](https://download1.fbr.gov.pk/Docs/2026724177725705IncomeTaxOrdinanace2001.pdf), amended through 30 June 2026 as dated by the [FBR edition index](https://www.fbr.gov.pk/categ/income-tax-ordinance/326). It pins the downloaded PDF hash. The statutory version at the relevant time and the current status of each authority require the diagram's separate validity checks.
 
-## Files in Pilot 1
+## Files in Release 1
 
 | File | Contents |
 |---|---|
@@ -16,21 +16,29 @@ The pilot uses provisions from the Criminal Procedure Code, Qanun-e-Shahadat Ord
 | `authorities.jsonl` | Candidate excerpt, source URL, source group, PDF page or judgment ID, and source offsets. |
 | `candidate-pairs.jsonl` | Joins an intake to an authority and records the four supervised targets, relevance grade, judgment rationale and optional alignment. |
 | `ranking-comparisons.jsonl` | For one query, a preferred pair and a lower-grade pair. Equal grades remain unordered. |
-| `additional-annotation-queue.jsonl` | Fifty citation-linked Sindh cases from the original training partition awaiting annotation. Forty-five concern further inquiry in bail proceedings. |
-| `verification-report.json` | Split counts, authority types, annotation queue coverage and SHA-256 file digests. |
+| `verification-report.json` | Split counts, authority types, query provenance and SHA-256 file digests. |
+| `training-readiness.json` | Label coverage by split and results from the CPU token and loss checks. |
 
-Train has 22 intakes and 88 candidate pairs. Validation has six intakes and 21 pairs. Test has seven intakes and 22 pairs. All annotations were authored by the assistant and await lawyer review. Thirty-one intakes are hypothetical and four are adapted from published decisions. The data supports testing the batch format, heads, masks and ranking loss. The held-out sample is too small to estimate deployment performance.
+| Split | Intakes | Candidate pairs | Ranking comparisons |
+|---|---:|---:|---:|
+| Train | 38 | 146 | 168 |
+| Validation | 9 | 31 | 32 |
+| Test | 11 | 33 | 29 |
+
+Ten intakes are adapted from published decisions and 48 are hypothetical. Six were selected or cross-referenced through the original Sindh review queue and rewritten without party names or case outcomes. The release adds contrasts for statutory exceptions and restores missing statutory text on police statement use, bail presence and the attesting-witness proviso. All annotations were authored by the assistant and await lawyer review. The exception head has 15 assessed training pairs. Specific conflicts between authorities need their own annotated examples. The test set is too small to measure deployment performance.
 
 ## How to use the labels
 
-Join the candidate rows to the two input tables by ID. Pass only facts and hypothesis to the facts encoder and only the excerpt to the authority encoder. Keep rationales, labels and source metadata out of the encoder inputs. Offsets are zero-based and end-exclusive. Evidence supervision links a fact phrase to the selected authority excerpt. It does not annotate token-to-token proof or establish that the fact is true.
+The `load_dataset` function in `tools/model2_data/dataset.py` joins candidate rows to their input tables. It returns one candidate list and one list of preferred and lower-grade candidate indices per split. Pass facts and hypothesis to the facts encoder and the excerpt to the authority encoder. Keep rationales, labels and source metadata out of encoder inputs. Offsets are zero-based and end-exclusive. Release alignments identify a fact phrase and a clause span within the authority input.
 
-Grade 2 is directly applicable to the research question, including authority that challenges the hypothesis. Grade 1 provides background. Grade 0 is distinguishable for that hypothesis. Candidate-specific reasons explain the distinctions. A JSON null means the head was unassessed. An explicit `unknown` label means the facts are insufficient for a determination. An empty alignment array has no evidence supervision.
+Grade 2 is directly applicable to the research question, including authority that challenges the hypothesis. Grade 1 provides background. Grade 0 is distinguishable for that hypothesis. Candidate-specific reasons explain the distinctions. The loader maps a JSON null to the `-100` loss mask. An explicit `unknown` remains a supervised label whenever the recorded facts are insufficient. An empty alignment array has no evidence supervision.
 
 The builder keeps source passages and detected judgment families within one split. Separate provisions of the same statute can appear in different splits. The comparison count measures ordered preferences and can include several comparisons from one intake. It does not measure independent cases. Examples contain deliberately selected related negatives. Measuring retrieval performance requires candidates emitted by the actual hybrid retriever and independently reviewed annotations.
 
 ## Rebuild
 
-Run `python -m tools.model2_data.build` from the repository root. This uses the two cleaned source releases, Requests and PyMuPDF. The default output is **data → Model 2 Training Data → Pilot 1**. The generator checks anchors, candidate uniqueness, split isolation and round-trip JSONL reads.
+Run `python -m tools.model2_data.build` from the repository root. This uses the two cleaned source releases, Requests and PyMuPDF. The default output is **data → Model 2 Training Data → Release 1**. The generator checks anchors, candidate uniqueness, split isolation and round-trip JSONL reads.
 
-Run `python -m tools.model2_data.mine` after the default build to regenerate the annotation queue. It checks for a provision number, instrument name, topic cue and preceding narrative in each eligible judgment. A citation qualifies the case for review. Relevance, whether the court applied the provision and stance still need assessment.
+Run `python -m tools.model2_data.dataset --tokenizer <local-fast-tokenizer-directory>` to check hashes, joins, split boundaries, label IDs, character and token spans, and a CPU backward pass through the four masked classification losses and pairwise ranking loss. The command without `--tokenizer` runs structural checks and writes label coverage.
+
+The original run can be regenerated with `python -m tools.model2_data.build --pilot`. Run `python -m tools.model2_data.mine` after that build to regenerate the historical review queue. A citation qualifies a judgment for review. Reranker relevance, reasoning and stance require separate annotation.
