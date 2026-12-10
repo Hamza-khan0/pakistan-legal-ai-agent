@@ -12,8 +12,12 @@ Every Model 2 query is turned into several labelled packages by controlled ablat
   missing_background  only background (grade-1) provisions removed    -> sufficient
   no_positive         only uncited provisions remain                  -> authority gap
   fact_removed        the sentence an essential provision rests on    -> fact gap
-  fact_control        a sentence no cited provision rests on          -> sufficient
   both_gaps           one essential removed and another's fact removed -> both gaps
+
+Where an issue has a control sentence (one that no cited provision rests on), the complete,
+missing_essential, missing_background and no_positive packages each lose a randomly chosen control
+sentence. Every package of such an issue is then one sentence shorter, so a shortened fact pattern
+does not by itself reveal a fact gap. Fact-gap packages are built only for these issues.
 
 Essential provisions are the grade-2 positives (quoted or cited repeatedly) when a query has any,
 and otherwise every cited provision. Model 2's family-level splits are kept unchanged, so a Model 3
@@ -29,7 +33,8 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from tools.model2_mined.build import BM25, STOPWORDS, load_tokenizer, tokens
+from tools.model2_mined.build import BM25, JUDGMENTS, STOPWORDS, load_tokenizer, provision_id, tokens
+from tools.model2_mined.citations import find_citations
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 SOURCE = DATA / "Model 2 Training Data" / "Release 2"
@@ -42,6 +47,10 @@ CRITICAL_MIN = 6.0       # distinctive weight a sentence must share with a provi
 CRITICAL_TERMS = 2       # from at least this many distinct words
 CRITICAL_MARGIN = 1.5    # and it must beat the next sentence by this factor
 CONTROL_MAX = 2.5        # a control sentence shares at most this much with every cited provision
+CONTEXT_TERMS = 3        # a citation-context anchor needs at least this many distinctive shared words
+CONTEXT_MIN = 9.0        # and this much distinctive weight
+CONTEXT_BEFORE, CONTEXT_AFTER = 300, 200   # characters of the court's reasoning kept around each citation
+MAX_FACT_VARIANTS = 3    # fact-gap packages per issue, one per distinct anchored sentence
 GENERIC = set("""has have had having after before upon through against other others also into within without
 between during about above below over under then than there here where when what which while would could should
 must will can did does done made make makes made being same such each every either neither both all any some
@@ -51,13 +60,14 @@ judgments petitioner petitioners appellant appellants respondent respondents lea
 passed filed file filing dated date matter matters present instant thus therefore hence whereas being show
 shows showing shown showed held hold holds near day days week weeks month months year years time times
 january february march april may june july august september october november december one two three four
-five six seven eight nine ten first second third special written information members member""".split())
+five six seven eight nine ten first second third special written information members member ppc crpc cpc qso
+penal criminal civil procedure ordinance act acts code section sections article articles provision provisions""".split())
 ACTS = ("constitution", "ppc", "crpc", "cpc", "qso", "ito2001", "customs", "salestax",
         "excise", "landacq", "ni", "tpa", "case_law")
 PILOT_TITLES = {"Code of Criminal Procedure": "crpc", "Qanun e Shahadat": "qso", "Code of Civil Procedure": "cpc",
                 "Income Tax Ordinance": "ito2001", "NEGOTIABLE INSTRUMENTS": "ni"}
 VARIANTS = ("complete", "missing_essential", "missing_background", "no_positive",
-            "fact_removed", "fact_control", "both_gaps")
+            "fact_removed", "both_gaps")
 STANCES = ("adverse", "neutral", "supporting")
 FILES = ("queries.jsonl", "authorities.jsonl", "packages.jsonl")
 
@@ -141,18 +151,94 @@ class Overlap:
         shared = self.shared(sentence, authority_text)
         return sum(shared) if len(shared) >= CRITICAL_TERMS else 0.0
 
+    def context_score(self, sentence, context):
+        """Distinctive words a fact sentence shares with the court's reasoning around a citation.
+        Words capitalized inside the sentence are treated as names and ignored, so a party's or
+        place's name cannot anchor a provision."""
+        names = {w.lower() for w in re.findall(r"(?<=[a-z,;] )[A-Z][a-z]+", sentence)}
+        words = (self.words(sentence) - names) & self.words(context)
+        shared = [w for w in (self.weight(t) for t in words) if w >= DISTINCT_WEIGHT]
+        return sum(shared) if len(shared) >= CONTEXT_TERMS else 0.0
 
-def critical_sentence(facts, spans, authority_text, overlap, alignment=()):
-    """Index of the sentence an authority rests on: the aligned sentence, else a clear lexical winner."""
+
+def clear_winner(scores, minimum):
+    scores = sorted(scores, reverse=True)
+    if scores and scores[0][0] >= minimum and (len(scores) == 1 or scores[0][0] >= CRITICAL_MARGIN * scores[1][0]):
+        return scores[0][1]
+    return None
+
+
+def lead_words(text, count=3):
+    return tuple(re.findall(r"[a-z]+", text.lower())[-count:])
+
+
+def invoking_sentence(facts, spans, prefixes):
+    """The one fact sentence whose masked [provision] is preceded by the same words as the court's
+    citation of this provision inside the facts, or None."""
+    hits = set()
+    for index, (s, e) in enumerate(spans):
+        sentence = facts[s:e]
+        for match in re.finditer(r"\[provision\]", sentence):
+            if lead_words(sentence[:match.start()]) in prefixes:
+                hits.add(index)
+    return hits.pop() if len(hits) == 1 else None
+
+
+def critical_sentence(facts, spans, authority_text, overlap, alignment=(), context="", prefixes=frozenset()):
+    """(index, basis) of the sentence an authority rests on, or (None, None).
+
+    In order: the pilot's annotated alignment; the fact sentence in which the court cited the
+    provision; the sentence sharing distinctive wording with the provision text; the sentence the
+    court restates where it cites the provision in its reasoning."""
     for evidence in alignment:
         start, end = evidence["facts_char_span"]
         hit = [i for i, (s, e) in enumerate(spans) if s < end and e > start]
         if len(hit) == 1:
-            return hit[0]
-    scores = sorted(((overlap.score(facts[s:e], authority_text), i) for i, (s, e) in enumerate(spans)), reverse=True)
-    if scores and scores[0][0] >= CRITICAL_MIN and (len(scores) == 1 or scores[0][0] >= CRITICAL_MARGIN * scores[1][0]):
-        return scores[0][1]
-    return None
+            return hit[0], "annotated alignment"
+    if prefixes:
+        index = invoking_sentence(facts, spans, prefixes)
+        if index is not None:
+            return index, "provision cited in the facts"
+    index = clear_winner([(overlap.score(facts[s:e], authority_text), i) for i, (s, e) in enumerate(spans)], CRITICAL_MIN)
+    if index is not None:
+        return index, "provision text"
+    if context:
+        index = clear_winner([(overlap.context_score(facts[s:e], context), i) for i, (s, e) in enumerate(spans)],
+                             CONTEXT_MIN)
+        if index is not None:
+            return index, "court's citation context"
+    return None, None
+
+
+def judgment_evidence(queries, positives_by_query):
+    """For each court-citation issue and cited provision: the court's reasoning around its citations
+    after the facts, and the words leading into each citation inside the facts."""
+    wanted = {q["fact_source"]["judgment_id"]: q for q in queries.values()
+              if q["label_source"] == "court citation" and q.get("fact_source")}
+    contexts = defaultdict(lambda: defaultdict(list))
+    prefixes = defaultdict(lambda: defaultdict(set))
+    found = set()
+    with JUDGMENTS.open(encoding="utf-8") as stream:
+        for line in stream:
+            if line[16:80] not in wanted:   # {"judgment_id":"<64 hex>" is each record's first field
+                continue
+            judgment = json.loads(line)
+            found.add(judgment["judgment_id"])
+            query = wanted[judgment["judgment_id"]]
+            flat = " ".join(judgment["text"].split())
+            before, after = query["fact_source"]["span_in_whitespace_collapsed_judgment"]
+            cited = positives_by_query[query["id"]]
+            for act, _, number, start, end in find_citations(flat):
+                pid = provision_id(act, number)
+                if pid not in cited:
+                    continue
+                if start >= after:
+                    contexts[query["id"]][pid].append(flat[max(after, start - CONTEXT_BEFORE):end + CONTEXT_AFTER])
+                elif start >= before:
+                    prefixes[query["id"]][pid].add(lead_words(flat[max(before, start - 80):start]))
+    assert len(found) >= 0.95 * len(wanted), f"Only {len(found)} of {len(wanted)} source judgments were found"
+    return ({q: {p: " ".join(v) for p, v in by_pid.items()} for q, by_pid in contexts.items()},
+            {q: {p: frozenset(v) for p, v in by_pid.items()} for q, by_pid in prefixes.items()})
 
 
 def package(query, variant, facts, items, removed_authorities, removed_sentence, essential_acts, suffix=""):
@@ -170,7 +256,7 @@ def package(query, variant, facts, items, removed_authorities, removed_sentence,
     }
 
 
-def build_query(query, pairs, authorities, overlap, rng):
+def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes=None):
     facts = query["facts"]
     spans = fact_sentences(facts)
     positives = [p for p in pairs if p["applicability_grade"] > 0]
@@ -179,9 +265,13 @@ def build_query(query, pairs, authorities, overlap, rng):
         return [], Counter({"skipped: no positive or too few uncited provisions": 1})
     grade2 = [p for p in positives if p["applicability_grade"] == 2]
     essential = {p["authority_id"] for p in (grade2 or positives)}
-    critical = {p["authority_id"]: critical_sentence(facts, spans, authorities[p["authority_id"]]["text"], overlap,
-                                                     p.get("evidence_alignment") or ())
-                for p in positives}
+    contexts, prefixes = contexts or {}, prefixes or {}
+    found = {p["authority_id"]: critical_sentence(facts, spans, authorities[p["authority_id"]]["text"], overlap,
+                                                  p.get("evidence_alignment") or (), contexts.get(p["authority_id"], ""),
+                                                  prefixes.get(p["authority_id"], frozenset()))
+             for p in positives}
+    critical = {a: index for a, (index, _) in found.items()}
+    basis_of = {index: basis for index, basis in found.values() if index is not None}
     stance = {p["authority_id"]: p.get("authority_stance") for p in pairs}
 
     def item(pair, support):
@@ -209,30 +299,48 @@ def build_query(query, pairs, authorities, overlap, rng):
         rng.shuffle(rows_)
         return rows_
 
-    def removed_text(index):
+    def removed_text(index, basis=None):
         start, end = spans[index]
-        return {"char_span": [start, end], "text": facts[start:end]}
+        return {"char_span": [start, end], "text": facts[start:end], "basis": basis}
 
     acts = lambda ids: {act_of(authorities[a]) for a in ids}
+    anchors = {c for c in critical.values() if c is not None}
+    controls = [i for i, (s, e) in enumerate(spans) if len(spans) >= 2 and i not in anchors
+                and len(facts[s:e].split()) >= MIN_SENTENCE_WORDS
+                and max(sum(overlap.shared(facts[s:e], authorities[p["authority_id"]]["text"]))
+                        for p in positives) <= CONTROL_MAX]
+
+    def authority_variant(variant, kept, removed_ids, missing):
+        """An authority-gap or background variant. Where the issue has a control sentence, one is
+        removed, so that a shortened fact pattern does not by itself signal a fact gap."""
+        if controls:
+            index = rng.choice(controls)
+            return package(query, variant, remove_span(facts, spans[index]),
+                           assemble(kept, dropped_sentence=index), removed_ids, removed_text(index, "control"), missing)
+        return package(query, variant, facts, assemble(kept), removed_ids, None, missing)
+
     out, counts = [], Counter()
-    out.append(package(query, "complete", facts, assemble(positives), (), None, ()))
+    out.append(authority_variant("complete", positives, (), ()))
 
     essential_pairs = [p for p in positives if p["authority_id"] in essential]
     k = rng.randint(1, min(2, len(essential_pairs)))
     gone = rng.sample(essential_pairs, k)
     gone_ids = {p["authority_id"] for p in gone}
-    out.append(package(query, "missing_essential", facts, assemble([p for p in positives if p not in gone]),
-                       gone_ids, None, acts(gone_ids)))
+    out.append(authority_variant("missing_essential", [p for p in positives if p not in gone],
+                                 gone_ids, acts(gone_ids)))
 
     background = [p for p in positives if p["authority_id"] not in essential]
     if background:
         drop = rng.sample(background, rng.randint(1, len(background)))
-        out.append(package(query, "missing_background", facts, assemble([p for p in positives if p not in drop]),
-                           (), None, ()))
+        out.append(authority_variant("missing_background", [p for p in positives if p not in drop], (), ()))
 
-    out.append(package(query, "no_positive", facts, assemble([]), essential, None, acts(essential)))
+    out.append(authority_variant("no_positive", [], essential, acts(essential)))
 
-    if len(spans) >= 2:
+    if len(spans) < 2:
+        counts["no fact variant: too few sentences"] += 1
+    elif not controls:
+        counts["no fact variant: no control sentence to balance length"] += 1
+    else:
         anchored = ([p for p in essential_pairs if critical[p["authority_id"]] is not None]
                     or [p for p in positives if critical[p["authority_id"]] is not None])
         if anchored:
@@ -241,9 +349,9 @@ def build_query(query, pairs, authorities, overlap, rng):
                 if critical[pair["authority_id"]] not in indexes:
                     indexes.append(critical[pair["authority_id"]])
             rng.shuffle(indexes)
-            for number, index in enumerate(indexes[:2], start=1):
+            for number, index in enumerate(indexes[:MAX_FACT_VARIANTS], start=1):
                 out.append(package(query, "fact_removed", remove_span(facts, spans[index]),
-                                   assemble(positives, dropped_sentence=index), (), removed_text(index), (),
+                                   assemble(positives, dropped_sentence=index), (), removed_text(index, basis_of[index]), (),
                                    suffix="" if number == 1 else f"-{number}"))
             index = indexes[0]
             lost = [p for p in essential_pairs if critical[p["authority_id"]] != index]
@@ -252,20 +360,9 @@ def build_query(query, pairs, authorities, overlap, rng):
                 lost_ids = {p["authority_id"] for p in lost}
                 out.append(package(query, "both_gaps", remove_span(facts, spans[index]),
                                    assemble([p for p in positives if p not in lost], dropped_sentence=index),
-                                   lost_ids, removed_text(index), acts(lost_ids)))
+                                   lost_ids, removed_text(index, basis_of[index]), acts(lost_ids)))
         else:
             counts["no fact variant: no anchored cited provision"] += 1
-        anchors = {c for c in critical.values() if c is not None}
-        controls = [i for i, (s, e) in enumerate(spans) if i not in anchors
-                    and len(facts[s:e].split()) >= MIN_SENTENCE_WORDS
-                    and max(sum(overlap.shared(facts[s:e], authorities[p["authority_id"]]["text"]))
-                            for p in positives) <= CONTROL_MAX]
-        if controls:
-            index = rng.choice(controls)
-            out.append(package(query, "fact_control", remove_span(facts, spans[index]),
-                               assemble(positives, dropped_sentence=index), (), removed_text(index), ()))
-    else:
-        counts["no fact variant: too few sentences"] += 1
     counts.update(p["variant"] for p in out)
     return out, counts
 
@@ -374,11 +471,13 @@ def build(output=OUT, archive=ZIP, source=SOURCE, seed=SEED):
     for p in pairs:
         by_query[p["query_id"]].append(p)
     overlap = Overlap({a: r["text"] for a, r in authorities.items()}, {q: r["facts"] for q, r in queries.items()})
+    contexts, prefixes = judgment_evidence(queries, {q: {p["authority_id"] for p in ps if p["applicability_grade"] > 0}
+                                           for q, ps in by_query.items()})
     packages, counts = [], Counter()
     for qid in sorted(by_query):
         rng = random.Random(f"{seed}:{qid}")
         made, notes = build_query(queries[qid], sorted(by_query[qid], key=lambda p: p["authority_id"]),
-                                  authorities, overlap, rng)
+                                  authorities, overlap, rng, contexts.get(qid), prefixes.get(qid))
         packages += made
         counts.update(notes)
     used = {i["authority_id"] for p in packages for i in p["items"]} | {a for p in packages for a in p["removed"]["authority_ids"]}
@@ -407,6 +506,7 @@ def build(output=OUT, archive=ZIP, source=SOURCE, seed=SEED):
             "facts_support_unsupported": sum(i["facts_support"] == 0 for i in items),
             "stance_assessed": sum(i["stance"] is not None for i in items),
             "missing_acts": dict(Counter(a for p in chosen for a in p["missing_acts"])),
+            "fact_gap_basis": dict(Counter(p["removed"]["fact_sentence"]["basis"] for p in chosen if p["fact_gap"])),
         }
     source_report = json.loads((source / "verification-report.json").read_text(encoding="utf-8"))
     report = {
@@ -424,7 +524,7 @@ def build(output=OUT, archive=ZIP, source=SOURCE, seed=SEED):
             "fact_gap": "1 when an included provision's factual basis was removed from the facts.",
             "include": "1 for provisions the court cited (Model 2 grade 1 or 2), 0 for provisions it did not cite.",
             "facts_support": "For included provisions: 0 when the sentence it rests on was removed, 1 when the facts are intact or a different sentence was removed, null when its factual basis could not be located. Null for uncited provisions.",
-            "factual_basis": f"The pilot's annotated evidence alignment where present; otherwise the fact sentence sharing the most distinctive words with the provision text: at least {CRITICAL_TERMS} words each with weight >= {DISTINCT_WEIGHT}, total >= {CRITICAL_MIN}, and {CRITICAL_MARGIN}x the next sentence. A word's weight is the smaller of its inverse document frequency among provisions and among case facts; generic procedural words are excluded.",
+            "factual_basis": f"The pilot's annotated evidence alignment where present; otherwise the fact sentence sharing the most distinctive words with the provision text: at least {CRITICAL_TERMS} words each with weight >= {DISTINCT_WEIGHT}, total >= {CRITICAL_MIN}, and {CRITICAL_MARGIN}x the next sentence. A word's weight is the smaller of its inverse document frequency among provisions and among case facts; generic procedural words are excluded. Before the lexical tiers, the fact sentence in which the court itself cited the provision (matched through the words leading into the masked [provision]). Failing all of these, the sentence the court restates where it cites the provision in its reasoning after the facts: at least {CONTEXT_TERMS} distinctive shared words, total >= {CONTEXT_MIN}, with capitalized names ignored. Each removed sentence records its basis.",
             "control_sentence": f"A sentence of at least {MIN_SENTENCE_WORDS} words whose distinctive overlap with every cited provision is at most {CONTROL_MAX}, anchoring none of them.",
             "missing_acts": "The Acts (or case law) of the removed essential provisions; empty when nothing essential is missing.",
             "stance": "Pilot annotations only; null for court-citation items.",

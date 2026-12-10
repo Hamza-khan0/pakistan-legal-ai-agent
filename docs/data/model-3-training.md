@@ -8,9 +8,11 @@ In the [system diagram](../../Pakistan%20Legal%20AI%20System%20Diagram.html), Mo
 
 | Split | Issues | Packages | Authority items | Sufficient | Missing authority | Missing fact | Both |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Train | 1,282 | 5,925 | 35,455 | 2,781 | 2,564 | 362 | 218 |
-| Validation | 162 | 754 | 4,547 | 357 | 324 | 43 | 30 |
-| Test | 145 | 677 | 4,043 | 320 | 290 | 41 | 26 |
+| Train | 1,282 | 5,138 | 30,066 | 1,810 | 2,564 | 491 | 273 |
+| Validation | 162 | 656 | 3,882 | 228 | 324 | 68 | 36 |
+| Test | 145 | 602 | 3,522 | 207 | 290 | 66 | 39 |
+
+Validation and test each hold over 100 fact-gap packages and over 300 authority-gap packages. That is enough to estimate either gap's AUROC to within about ±0.06 and ±0.04 (95%).
 
 A **package** is one issue (facts and the legal question) with a set of 2–10 candidate authorities, the shape of input Model 3 receives from Model 2. Each issue gives several packages that differ in what was removed. The issues are 1,554 court-citation queries from Supreme Court and Lahore High Court judgments and the 58 assistant-authored pilot queries. Of these 1,612, 23 were skipped for lacking a cited provision or enough uncited ones.
 
@@ -24,14 +26,19 @@ Model 2 Release 2 records, for each issue, the provisions the deciding court cit
 | `missing_essential` | one or two essential provisions are removed | missing authority |
 | `missing_background` | only background (grade-1) provisions are removed | sufficient |
 | `no_positive` | only uncited provisions remain | missing authority |
-| `fact_removed` | the fact sentence an included provision rests on is removed | missing fact |
-| `fact_control` | a sentence no cited provision rests on is removed | sufficient |
+| `fact_removed` | the fact sentence an included provision rests on is removed (up to three packages per issue, one per anchored sentence) | missing fact |
 | `both_gaps` | one essential provision and another's factual basis are removed | both |
 
 - **Essential provisions** are the grade-2 positives when an issue has any, and otherwise every cited provision. 43% of issues have no grade-2 positive.
 - **Uncited provisions** fill each package, with a random number per package, so package size does not reveal the label.
-- **Factual basis.** For the pilot, this is the annotated evidence alignment. For court-citation issues, it is the fact sentence sharing the most distinctive words with the provision text. That means at least two words, each rare among both statutes and case narratives, with a clear margin over the next sentence. Generic procedural vocabulary (*accused, appellant, sentence, impugned, dated…*) and month and number words never count. Examples: a sentence about diyat anchors PPC s.316, advance tax at import anchors ITO s.148, and the court fee ordered anchors CPC s.149.
-- **Control sentences** share almost no distinctive words with any cited provision and anchor none. Both fact variants remove one sentence, so the model cannot detect a gap just from shorter facts.
+- **Factual basis.** The sentence a provision rests on is located by the first of these that finds exactly one sentence. Each removed sentence records which rule found it (`removed.fact_sentence.basis`).
+  1. *Annotated alignment*, for the pilot.
+  2. *Provision cited in the facts*: the court cited the provision inside the fact narrative itself. The masked `[provision]` in the sentence is matched to that citation through the words leading into it, as in "a regular first appeal under [provision]" for CPC s.96.
+  3. *Provision text*: the sentence shares the most distinctive words with the provision text. That means at least two words, each rare among both statutes and case narratives, with a clear margin over the next sentence. Examples: a sentence about diyat anchors PPC s.316, and advance tax at import anchors ITO s.148.
+  4. *Court's citation context*: the sentence restates the court's own reasoning where it cites the provision after the facts. That needs at least three distinctive shared words, and capitalized names are ignored, so an appeal "within limitation but unaccompanied by court-fee" anchors CPC s.149.
+  
+  Generic procedural vocabulary (*accused, appellant, sentence, impugned, dated…*), Act names, and month and number words never count. In the test split, 50 fact gaps come from rule 2, 25 from rule 3 and 30 from rule 4.
+- **Equal-length packages.** When an issue gets fact-gap packages, each of its other packages loses a *control sentence* instead. A control sentence shares almost no distinctive words with any cited provision and anchors none. Every package of the issue is then one sentence shorter, so a shorter fact pattern does not by itself reveal a gap. Fact-gap packages are built only for issues that have a control sentence. A build-time check found that facts length alone predicted the fact gap at AUROC 0.74–0.79 before this balancing, and 0.57–0.65 after. The remainder comes from issues that cannot be balanced; they have no fact gap and keep their full facts.
 
 | Field | Level | Meaning |
 |---|---|---|
@@ -48,7 +55,7 @@ Every package also records what was removed (`removed.authority_ids`, `removed.f
 ## What the labels do and do not teach
 
 - **Citation stands in for necessity.** "Essential" means the court relied on the provision, not that a lawyer judged it indispensable. Courts also leave relevant provisions uncited, so an uncited filler can be genuinely relevant and some `sufficient` packages may not be.
-- **Fact gaps are lexical for court-citation issues.** The factual basis is located by shared wording, so a fact the provision needs, phrased differently, is not detected. 1,009 issues have no clearly anchored sentence and contribute no fact-gap package. Fact gaps are therefore rarer, and the notebook up-weights them.
+- **Fact gaps rest on wording and citation position.** The factual basis is located through where the court cited the provision and through shared wording. A fact the provision needs, never tied to it in the judgment's words, is not detected. 583 issues have no uniquely anchored sentence, 274 have no control sentence to balance length, and 154 have too few sentences, so none of these contributes a fact-gap package. Fact gaps are therefore rarer than authority gaps, and the notebook up-weights them. A spot check of 14 removed sentences found them plausibly tied to their provision. When the court cited a provision inside the facts, the removed sentence is often the procedural one, such as the provision an appeal or petition was filed under.
 - **Removed text is the only missing fact.** A fact gap means a sentence present in the court's narrative was taken away. It does not model facts that were never alleged.
 - **Stance is barely supervised.** Only pilot items carry stance, so the adverse and supporting lists in the gate's output are weak until reviewed stance labels exist.
 - **No lawyer review.** None of the labels has been reviewed by a lawyer.
@@ -59,11 +66,11 @@ Every package also records what was removed (`removed.authority_ids`, `removed.f
 
 | Method | Validation AUROC | Test AUROC |
 |---|---:|---:|
-| Authority gap: citing-context BM25, share of its top 3 provisions absent from the package | 0.631 | 0.602 |
-| Fact gap: weakest lexical support of the package's best-matching authority | 0.523 | 0.551 |
-| Include: citing-context BM25 score of each authority | 0.609 | 0.614 |
+| Authority gap: citing-context BM25, share of its top 3 provisions absent from the package | 0.640 | 0.589 |
+| Fact gap: weakest lexical support of the package's best-matching authority | 0.532 | 0.615 |
+| Include: citing-context BM25 score of each authority | 0.612 | 0.624 |
 
-The citing-context ranker is Model 2's strongest baseline. It indexes each provision with its text plus the facts of training cases that cited it. Always predicting "sufficient" is right on about 53% of court-citation packages for the authority gap, and about 91% for the fact gap. That is why F1 and AUROC are reported, not accuracy.
+The citing-context ranker is Model 2's strongest baseline. It indexes each provision with its text plus the facts of training cases that cited it. Always predicting "sufficient" is right on about 55% of court-citation packages for the authority gap, and about 83% for the fact gap. That is why F1 and AUROC are reported, not accuracy.
 
 ## Train the gate in Colab
 
@@ -87,7 +94,7 @@ The local CPU smoke run uses a reduced model on real packages from both label so
 | File | Contents |
 |---|---|
 | `packages.jsonl` | One package: facts (after any ablation), issue, items with their labels, package labels, variant, label source and what was removed. |
-| `authorities.jsonl` | The 1,491 authorities used, with their Act (`act`) and Model 2 source metadata. |
+| `authorities.jsonl` | The 1,493 authorities used, with their Act (`act`) and Model 2 source metadata. |
 | `queries.jsonl` | The originating Model 2 issues, with judgment provenance and unablated facts. |
 | `verification-report.json` | SHA-256 digests and record counts, the Model 2 files it was derived from, label definitions, split statistics, token maxima and build notes. |
 | `baselines.json` | The baseline scores above. |
