@@ -1,0 +1,97 @@
+# Model 3 evidence-sufficiency data
+
+In the [system diagram](../../Pakistan%20Legal%20AI%20System%20Diagram.html), Model 3 asks **"Do we have enough?"** after Model 2 has ranked the retrieved authorities for an issue. It checks whether the combined evidence covers the issue and packages the supporting passages, adverse authority, citations and open questions for the agents. A gap sends the system back to search (missing authority) or to the client (missing fact). After limited retries, the conclusion is qualified or withheld.
+
+**Release 1** is the first training release. It is built from Model 2 Release 2 and keeps its splits.
+
+## Release 1 at a glance
+
+| Split | Issues | Packages | Authority items | Sufficient | Missing authority | Missing fact | Both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Train | 1,282 | 5,925 | 35,455 | 2,781 | 2,564 | 362 | 218 |
+| Validation | 162 | 754 | 4,547 | 357 | 324 | 43 | 30 |
+| Test | 145 | 677 | 4,043 | 320 | 290 | 41 | 26 |
+
+A **package** is one issue (facts and the legal question) with a set of 2–10 candidate authorities, the shape of input Model 3 receives from Model 2. Each issue gives several packages that differ in what was removed. The issues are 1,554 court-citation queries from Supreme Court and Lahore High Court judgments and the 58 assistant-authored pilot queries. Of these 1,612, 23 were skipped for lacking a cited provision or enough uncited ones.
+
+## How the labels are made
+
+Model 2 Release 2 records, for each issue, the provisions the deciding court cited (grade 1, or grade 2 when quoted or cited repeatedly) and six provisions it did not cite. The builder in `tools/model3_data` turns each issue into labelled packages by controlled ablation.
+
+| Variant | What changes | Label |
+|---|---|---|
+| `complete` | every cited provision is present | sufficient |
+| `missing_essential` | one or two essential provisions are removed | missing authority |
+| `missing_background` | only background (grade-1) provisions are removed | sufficient |
+| `no_positive` | only uncited provisions remain | missing authority |
+| `fact_removed` | the fact sentence an included provision rests on is removed | missing fact |
+| `fact_control` | a sentence no cited provision rests on is removed | sufficient |
+| `both_gaps` | one essential provision and another's factual basis are removed | both |
+
+- **Essential provisions** are the grade-2 positives when an issue has any, and otherwise every cited provision. 43% of issues have no grade-2 positive.
+- **Uncited provisions** fill each package, with a random number per package, so package size does not reveal the label.
+- **Factual basis.** For the pilot, this is the annotated evidence alignment. For court-citation issues, it is the fact sentence sharing the most distinctive words with the provision text. That means at least two words, each rare among both statutes and case narratives, with a clear margin over the next sentence. Generic procedural vocabulary (*accused, appellant, sentence, impugned, dated…*) and month and number words never count. Examples: a sentence about diyat anchors PPC s.316, advance tax at import anchors ITO s.148, and the court fee ordered anchors CPC s.149.
+- **Control sentences** share almost no distinctive words with any cited provision and anchor none. Both fact variants remove one sentence, so the model cannot detect a gap just from shorter facts.
+
+| Field | Level | Meaning |
+|---|---|---|
+| `authority_gap` | package | an essential provision is missing |
+| `missing_acts` | package | the Acts (or case law) of the missing essential provisions: where to search again |
+| `fact_gap` | package | an included provision's factual basis was removed |
+| `decision` | package | `sufficient`, `missing_authority`, `missing_fact` or `missing_authority_and_fact` |
+| `include` | authority | 1 if the court cited it, 0 if not |
+| `facts_support` | authority | for cited provisions: 0 when its factual basis was removed, 1 when intact, null when no basis could be located |
+| `stance` | authority | supporting, neutral or adverse; pilot only (213 items) |
+
+Every package also records what was removed (`removed.authority_ids`, `removed.fact_sentence` with its character span in the original facts). Each package keeps its Model 2 grade per item for analysis. None of these fields are model inputs.
+
+## What the labels do and do not teach
+
+- **Citation stands in for necessity.** "Essential" means the court relied on the provision, not that a lawyer judged it indispensable. Courts also leave relevant provisions uncited, so an uncited filler can be genuinely relevant and some `sufficient` packages may not be.
+- **Fact gaps are lexical for court-citation issues.** The factual basis is located by shared wording, so a fact the provision needs, phrased differently, is not detected. 1,009 issues have no clearly anchored sentence and contribute no fact-gap package. Fact gaps are therefore rarer, and the notebook up-weights them.
+- **Removed text is the only missing fact.** A fact gap means a sentence present in the court's narrative was taken away. It does not model facts that were never alleged.
+- **Stance is barely supervised.** Only pilot items carry stance, so the adverse and supporting lists in the gate's output are weak until reviewed stance labels exist.
+- **No lawyer review.** None of the labels has been reviewed by a lawyer.
+
+## Baselines to beat
+
+`baselines.json` records non-learned scores on the court-citation packages. AUROC is threshold-free: 0.5 is chance.
+
+| Method | Validation AUROC | Test AUROC |
+|---|---:|---:|
+| Authority gap: citing-context BM25, share of its top 3 provisions absent from the package | 0.631 | 0.602 |
+| Fact gap: weakest lexical support of the package's best-matching authority | 0.523 | 0.551 |
+| Include: citing-context BM25 score of each authority | 0.609 | 0.614 |
+
+The citing-context ranker is Model 2's strongest baseline. It indexes each provision with its text plus the facts of training cases that cited it. Always predicting "sufficient" is right on about 53% of court-citation packages for the authority gap, and about 91% for the fact gap. That is why F1 and AUROC are reported, not accuracy.
+
+## Train the gate in Colab
+
+Upload **Model 3 Training Data → model3-release-1.zip** to **My Drive → Pakistan Legal AI → Model 3 → Data**. Then open the [notebook](../../models/model_3/Model%203%20-%20Evidence%20Sufficiency%20Gate.ipynb) in Colab with a T4 runtime and run all cells.
+
+- **Model 2 start.** If the trained Model 2 export exists at **Model 2 → Training Checkpoints → bert-release2 → Inference**, both encoders and the cross-attention blocks start from it. Otherwise they start from BERT. The choice is written to `initialization.json` in the run folder and never changes on resume.
+- **Architecture.** Each authority is fused with the facts and issue through Model 2's two bidirectional cross-attention blocks. A two-layer set transformer then lets the authorities and a package token attend to each other. The heads are authority gap, fact gap, missing Acts, and per-authority include, factual support and stance.
+- **Defaults.** Eight epochs of 1,282 steps. Each step trains one package. Each epoch visits every training issue once and cycles through its variants. The top four layers of each encoder are fine-tuned, checkpoints are saved every 500 steps and at each epoch end, and the run ID is `bert-release1`.
+- **Selection and calibration.** Validation picks the epoch by the mean authority-gap and fact-gap AUROC on court-citation packages. It then calibrates the decision thresholds, which are exported with the model.
+- **Outputs.** The run folder receives `validation-history.json`, `validation-metrics.json`, `test-metrics.json` and the `Inference` bundle. The notebook prints test results beside the baselines, broken down by variant, and a gate decision for a test issue.
+
+`assess(model, tokenizer, facts, issue, evidence, thresholds, retries_used)` is the gate. It returns:
+- the decision and the next actions: *proceed*, *search again* (narrower toward the predicted Acts, or broader when nothing fits), *ask for clarification*, or *qualify or withhold* once `MAX_RETRIES` is reached;
+- the packaged supporting, neutral and adverse authorities;
+- the authorities whose factual basis is missing, with open questions about them.
+
+The local CPU smoke run uses a reduced model on real packages from both label sources. It covers Model 2 initialization from a stand-in export, a deliberately damaged checkpoint, identical weights after resume, threshold calibration, the SafeTensors round trip and the retry limit.
+
+## Files in Release 1
+
+| File | Contents |
+|---|---|
+| `packages.jsonl` | One package: facts (after any ablation), issue, items with their labels, package labels, variant, label source and what was removed. |
+| `authorities.jsonl` | The 1,491 authorities used, with their Act (`act`) and Model 2 source metadata. |
+| `queries.jsonl` | The originating Model 2 issues, with judgment provenance and unablated facts. |
+| `verification-report.json` | SHA-256 digests and record counts, the Model 2 files it was derived from, label definitions, split statistics, token maxima and build notes. |
+| `baselines.json` | The baseline scores above. |
+
+## Rebuild Release 1
+
+With Model 2 Release 2 in place, run `python -m tools.model3_data.build` from the repository root. It writes **data → Model 3 Training Data → Release 1** and `model3-release-1.zip`. The build checks every package's labels against what was removed, split isolation, and token limits under the BERT uncased vocabulary (facts and issue ≤ 256, authority ≤ 384). The same inputs reproduce byte-identical files.
