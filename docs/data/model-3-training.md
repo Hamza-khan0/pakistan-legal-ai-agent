@@ -8,13 +8,13 @@ In the [system diagram](../../Pakistan%20Legal%20AI%20System%20Diagram.html), Mo
 
 | Split | Issues | Packages | Authority items | Sufficient | Missing authority | Missing fact | Both |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Train | 1,282 | 5,138 | 30,066 | 1,810 | 2,564 | 491 | 273 |
-| Validation | 162 | 656 | 3,882 | 228 | 324 | 68 | 36 |
-| Test | 145 | 602 | 3,522 | 207 | 290 | 66 | 39 |
+| Train | 1,282 | 5,138 | 25,322 | 1,810 | 2,564 | 491 | 273 |
+| Validation | 162 | 656 | 3,271 | 228 | 324 | 68 | 36 |
+| Test | 145 | 602 | 2,995 | 207 | 290 | 66 | 39 |
 
 Validation and test each hold over 100 fact-gap packages and over 300 authority-gap packages. That is enough to estimate either gap's AUROC to within about ±0.06 and ±0.04 (95%).
 
-A **package** is one issue (facts and the legal question) with a set of 2–10 candidate authorities, the shape of input Model 3 receives from Model 2. Each issue gives several packages that differ in what was removed. The issues are 1,554 court-citation queries from Supreme Court and Lahore High Court judgments and the 58 assistant-authored pilot queries. Of these 1,612, 23 were skipped for lacking a cited provision or enough uncited ones.
+A **package** is one issue (facts and the legal question) with a set of 2–6 candidate authorities, the shape of input Model 3 receives from Model 2. Each issue gives several packages that differ in what was removed. The issues are 1,554 court-citation queries from Supreme Court and Lahore High Court judgments and the 58 assistant-authored pilot queries. Of these 1,612, 23 were skipped for lacking a cited provision or enough uncited ones.
 
 ## How the labels are made
 
@@ -30,7 +30,7 @@ Model 2 Release 2 records, for each issue, the provisions the deciding court cit
 | `both_gaps` | one essential provision and another's factual basis are removed | both |
 
 - **Essential provisions** are the grade-2 positives when an issue has any, and otherwise every cited provision. 43% of issues have no grade-2 positive.
-- **Uncited provisions** fill each package, with a random number per package, so package size does not reveal the label.
+- **Uncited provisions** fill each package. Every package's total size is drawn from the same range for all variants of an issue (one more than the issue's cited provisions, up to six). The number of items therefore does not reveal a removal: package size predicts the authority gap at AUROC 0.47–0.48. An uncited provision whose wording nearly duplicates a removed one (word overlap ≥ 0.6, as with PPC s.375 beside a removed s.376) is never used as filler.
 - **Factual basis.** The sentence a provision rests on is located by the first of these that finds exactly one sentence. Each removed sentence records which rule found it (`removed.fact_sentence.basis`).
   1. *Annotated alignment*, for the pilot.
   2. *Provision cited in the facts*: the court cited the provision inside the fact narrative itself. The masked `[provision]` in the sentence is matched to that citation through the words leading into it, as in "a regular first appeal under [provision]" for CPC s.96.
@@ -57,7 +57,9 @@ Every package also records what was removed (`removed.authority_ids`, `removed.f
 - **Citation stands in for necessity.** "Essential" means the court relied on the provision, not that a lawyer judged it indispensable. Courts also leave relevant provisions uncited, so an uncited filler can be genuinely relevant and some `sufficient` packages may not be.
 - **Fact gaps rest on wording and citation position.** The factual basis is located through where the court cited the provision and through shared wording. A fact the provision needs, never tied to it in the judgment's words, is not detected. 583 issues have no uniquely anchored sentence, 274 have no control sentence to balance length, and 154 have too few sentences, so none of these contributes a fact-gap package. Fact gaps are therefore rarer than authority gaps, and the notebook up-weights them. A spot check of 14 removed sentences found them plausibly tied to their provision. When the court cited a provision inside the facts, the removed sentence is often the procedural one, such as the provision an appeal or petition was filed under.
 - **Removed text is the only missing fact.** A fact gap means a sentence present in the court's narrative was taken away. It does not model facts that were never alleged.
-- **Stance is barely supervised.** Only pilot items carry stance, so the adverse and supporting lists in the gate's output are weak until reviewed stance labels exist.
+- **Stance is barely supervised.** Only 141 pilot items carry stance, so the adverse and supporting lists in the gate's output are weak until reviewed stance labels exist. The gate reports each stance with its probability.
+- **Statutes, not precedents.** Apart from five pilot passages, every authority is a statutory provision, matching what Model 2 is trained to rank. Precedents retrieved by the search step are outside what this release teaches.
+- **One flag per authority.** The diagram's package "flags whether the facts support each legal requirement". Here a requirement is one provision: the flag says whether the facts establish what that provision needs, not each separate element inside it.
 - **No lawyer review.** None of the labels has been reviewed by a lawyer.
 
 ## Baselines to beat
@@ -66,9 +68,9 @@ Every package also records what was removed (`removed.authority_ids`, `removed.f
 
 | Method | Validation AUROC | Test AUROC |
 |---|---:|---:|
-| Authority gap: citing-context BM25, share of its top 3 provisions absent from the package | 0.640 | 0.589 |
-| Fact gap: weakest lexical support of the package's best-matching authority | 0.532 | 0.615 |
-| Include: citing-context BM25 score of each authority | 0.612 | 0.624 |
+| Authority gap: citing-context BM25, share of its top 3 provisions absent from the package | 0.624 | 0.556 |
+| Fact gap: weakest lexical support of the package's best-matching authority | 0.576 | 0.603 |
+| Include: citing-context BM25 score of each authority | 0.611 | 0.619 |
 
 The citing-context ranker is Model 2's strongest baseline. It indexes each provision with its text plus the facts of training cases that cited it. Always predicting "sufficient" is right on about 55% of court-citation packages for the authority gap, and about 83% for the fact gap. That is why F1 and AUROC are reported, not accuracy.
 
@@ -82,10 +84,12 @@ Upload **Model 3 Training Data → model3-release-1.zip** to **My Drive → Paki
 - **Selection and calibration.** Validation picks the epoch by the mean authority-gap and fact-gap AUROC on court-citation packages. It then calibrates the decision thresholds, which are exported with the model.
 - **Outputs.** The run folder receives `validation-history.json`, `validation-metrics.json`, `test-metrics.json` and the `Inference` bundle. The notebook prints test results beside the baselines, broken down by variant, and a gate decision for a test issue.
 
-`assess(model, tokenizer, facts, issue, evidence, thresholds, retries_used)` is the gate. It returns:
+`assess(model, tokenizer, facts, issue, evidence, thresholds, retries_used)` is the gate for one issue. `evidence` is Model 2's ranked authorities, given as authority records or `(id, text)` pairs. It returns:
 - the decision and the next actions: *proceed*, *search again* (narrower toward the predicted Acts, or broader when nothing fits), *ask for clarification*, or *qualify or withhold* once `MAX_RETRIES` is reached;
-- the packaged supporting, neutral and adverse authorities;
+- the evidence package: supporting, neutral and adverse authorities, each with its citation (for example *Pakistan Penal Code, Section 302*), source URL and PDF page, the passage itself, and whether the facts establish what it requires;
 - the authorities whose factual basis is missing, with open questions about them.
+
+`assess_case(model, tokenizer, facts, issues, thresholds)` runs the gate on every issue Model 1 raised for a case. The case proceeds to analysis only when every issue is covered.
 
 The local CPU smoke run uses a reduced model on real packages from both label sources. It covers Model 2 initialization from a stand-in export, a deliberately damaged checkpoint, identical weights after resume, threshold calibration, the SafeTensors round trip and the retry limit.
 

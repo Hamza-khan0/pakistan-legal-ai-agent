@@ -50,6 +50,7 @@ CONTROL_MAX = 2.5        # a control sentence shares at most this much with ever
 CONTEXT_TERMS = 3        # a citation-context anchor needs at least this many distinctive shared words
 CONTEXT_MIN = 9.0        # and this much distinctive weight
 CONTEXT_BEFORE, CONTEXT_AFTER = 300, 200   # characters of the court's reasoning kept around each citation
+NEAR_DUPLICATE = 0.6     # word overlap (Jaccard) above which an uncited provision is too close to a removed one
 MAX_FACT_VARIANTS = 3    # fact-gap packages per issue, one per distinct anchored sentence
 GENERIC = set("""has have had having after before upon through against other others also into within without
 between during about above below over under then than there here where when what which while would could should
@@ -280,10 +281,23 @@ def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes
                 "facts_support": support if pair["applicability_grade"] > 0 else None,
                 "stance": stance[aid], "model2_grade": pair["applicability_grade"]}
 
+    words = {p["authority_id"]: set(re.findall(r"[a-z]{3,}", authorities[p["authority_id"]]["text"].lower()))
+             for p in pairs}
+
+    def similar(a, b):
+        return len(words[a] & words[b]) >= NEAR_DUPLICATE * max(1, len(words[a] | words[b]))
+
+    size_low = max(2, len(positives) + 1)
+    size_high = max(size_low, len(negatives))
+
     def assemble(kept, removed=(), dropped_sentence=None):
-        """Kept positives plus a random number of uncited provisions, shuffled."""
-        count = rng.randint(2 if kept else 3, len(negatives)) if len(negatives) >= 3 else len(negatives)
-        chosen = rng.sample(negatives, count)
+        """Kept positives plus uncited provisions, shuffled. The package size is drawn from the same
+        range for every variant of an issue, so the number of items does not reveal a removal.
+        Uncited provisions nearly identical to a removed one are not used as filler."""
+        pool = [p for p in negatives if not any(similar(p["authority_id"], r) for r in removed)]
+        size = rng.randint(size_low, size_high)
+        count = min(len(pool), max(size - len(kept), 1, 2 - len(kept)))
+        chosen = rng.sample(pool, count)
         removed_index = dropped_sentence
         rows_ = []
         for pair in kept:
@@ -316,8 +330,9 @@ def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes
         if controls:
             index = rng.choice(controls)
             return package(query, variant, remove_span(facts, spans[index]),
-                           assemble(kept, dropped_sentence=index), removed_ids, removed_text(index, "control"), missing)
-        return package(query, variant, facts, assemble(kept), removed_ids, None, missing)
+                           assemble(kept, removed_ids, dropped_sentence=index), removed_ids,
+                           removed_text(index, "control"), missing)
+        return package(query, variant, facts, assemble(kept, removed_ids), removed_ids, None, missing)
 
     out, counts = [], Counter()
     out.append(authority_variant("complete", positives, (), ()))
@@ -359,7 +374,7 @@ def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes
                 lost = rng.sample(lost, 1)
                 lost_ids = {p["authority_id"] for p in lost}
                 out.append(package(query, "both_gaps", remove_span(facts, spans[index]),
-                                   assemble([p for p in positives if p not in lost], dropped_sentence=index),
+                                   assemble([p for p in positives if p not in lost], lost_ids, dropped_sentence=index),
                                    lost_ids, removed_text(index, basis_of[index]), acts(lost_ids)))
         else:
             counts["no fact variant: no anchored cited provision"] += 1
