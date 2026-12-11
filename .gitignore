@@ -10,3 +10,8 @@ node_modules/
 /data/Model 1 Training Data/
 /data/Model 2 Training Data/
 /data/Model 3 Training Data/
+/models/model_1/Trained Checkpoints/
+/models/model_2/Training Checkpoints/
+/models/model_3/Training Checkpoints/
+/data/Legal Library Index/
+.pytest_cache/

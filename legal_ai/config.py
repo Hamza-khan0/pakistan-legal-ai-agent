@@ -1,0 +1,27 @@
+"""Where the pipeline finds its data and model bundles. Each path can be overridden by an environment variable."""
+import os
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DATA = REPO / "data"
+
+
+def _path(variable, default):
+    value = os.environ.get(variable)
+    return Path(value) if value else default
+
+
+# The statute catalogue Model 2 and Model 3 were trained on, and the training queries behind the
+# citing-context ranker.
+MODEL2_RELEASE = _path("LEGAL_AI_MODEL2_RELEASE", DATA / "Model 2 Training Data" / "Release 2")
+
+MODEL1_CHECKPOINTS = _path("LEGAL_AI_MODEL1_CHECKPOINTS", REPO / "models" / "model_1" / "Trained Checkpoints" / "bert" / "first-run")
+MODEL1_BUNDLE = _path("LEGAL_AI_MODEL1", MODEL1_CHECKPOINTS / "Inference")
+MODEL2_BUNDLE = _path("LEGAL_AI_MODEL2", REPO / "models" / "model_2" / "Training Checkpoints" / "bert-release2" / "Inference")
+MODEL3_BUNDLE = _path("LEGAL_AI_MODEL3", REPO / "models" / "model_3" / "Training Checkpoints" / "bert-release1" / "Inference")
+
+# Cached search indexes (embeddings). Rebuilt automatically when the catalogue or model changes.
+INDEX = _path("LEGAL_AI_INDEX", DATA / "Legal Library Index")
+
+# Sentence-embedding model for meaning-based search. "none" turns vector search off.
+EMBEDDING_MODEL = os.environ.get("LEGAL_AI_EMBEDDING", "Qwen/Qwen3-Embedding-0.6B")

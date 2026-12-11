@@ -6,6 +6,8 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. The Model 1 notebook implements the BERT and DistilBERT training pipeline. Supervised legal training and evaluation are pending.
 
+The [evidence pipeline](docs/pipeline.md) (`python -m legal_ai`) connects the first three models. Model 1 finds a case's issues, the legal library is searched for each one, Model 2 ranks the authorities, and Model 3 decides whether they are enough. It searches again or asks for missing facts when they are not.
+
 Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
 
 The [data folder guide](data/Start%20Here.md) explains where to find the cleaned laws and training files. The [legal corpus guide](docs/data/pakistan-laws.md) documents the preparation commands, data format, and annotation requirements for Model 1.
