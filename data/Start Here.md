@@ -1,8 +1,8 @@
 # Start here
 
-For **Model 3**, open **Model 3 Training Data → Release 1** and train with **models → model_3 → Model 3 - Evidence Sufficiency Gate.ipynb**, which reads **model3-release-1.zip** from **My Drive → Pakistan Legal AI → Model 3 → Data**. The [evidence-sufficiency dataset guide](../docs/data/model-3-training.md) describes the packages, how the gaps are labelled, the baselines and the limitations.
+For **Model 3**, open **Model 3 Training Data → Release 2** and train with **models → model_3 → Model 3 - Evidence Sufficiency Gate.ipynb**, which reads **model3-release-2.zip** from **My Drive → Pakistan Legal AI → Model 3 → Data**. Release 1 is the first run's data. The [evidence-sufficiency dataset guide](../docs/data/model-3-training.md) describes the packages, how the gaps are labelled, the baselines and the limitations.
 
-For **Model 2**, open **Model 2 Training Data → Release 2** and train with **Colab → Model 2 - Legal Applicability Reranker (Release 2).ipynb**. The [applicability dataset guide](../docs/data/model-2-training.md) describes the court-citation labels, the Release 1 pilot, the baselines and the limitations.
+For **Model 2**, open **Model 2 Training Data → Release 3** and train with **Colab → Model 2 - Legal Applicability Reranker (Release 3).ipynb**. Release 2 is the first full run's data. The [applicability dataset guide](../docs/data/model-2-training.md) describes the court-citation labels, the Release 1 pilot, the baselines and the limitations.
 
 For **Model 1 training**, open **Model 1 Training Data → Release 1 → training.json**. The [dataset guide](../docs/data/model-1-training.md) explains the real and synthetic records, labels, source links, split policy and limitations.
 

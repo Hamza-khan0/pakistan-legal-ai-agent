@@ -85,6 +85,25 @@ class BM25:
         return out
 
 
+def fuse(channel_scores, k, allowed=None, weighted=True):
+    """Weighted reciprocal rank fusion of per-channel score arrays.
+
+    Returns (index, fused score, {channel: rank}) for the k best documents, best first. A document
+    counts in a channel only when its score there is positive and it is among that channel's best
+    CHANNEL_DEPTH allowed documents."""
+    fused = defaultdict(float)
+    ranks = defaultdict(dict)
+    for name, scores in channel_scores.items():
+        order = [i for i in np.argsort(-scores, kind="stable")
+                 if (allowed is None or allowed[i]) and scores[i] > 0][:CHANNEL_DEPTH]
+        weight = CHANNEL_WEIGHTS.get(name, 1.0) if weighted else 1.0
+        for rank, index in enumerate(order):
+            fused[index] += weight / (RRF_K + rank + 1)
+            ranks[index][name] = rank + 1
+    best = sorted(fused, key=lambda i: (-fused[i], i))[:k]
+    return [(i, fused[i], ranks[i]) for i in best]
+
+
 def _rows(path):
     with Path(path).open(encoding="utf-8") as stream:
         for line in stream:
@@ -189,19 +208,9 @@ class LegalLibrary:
             index = self._index(authority_id)
             if index is not None:
                 allowed[index] = False
-        fused = defaultdict(float)
-        ranks = defaultdict(dict)
-        for name, scorer in self.channels.items():
-            if channels and name not in channels:
-                continue
-            scores = scorer(text)
-            order = [i for i in np.argsort(-scores, kind="stable") if allowed[i] and scores[i] > 0][:CHANNEL_DEPTH]
-            weight = CHANNEL_WEIGHTS.get(name, 1.0) if not channels or len(channels) > 1 else 1.0
-            for rank, index in enumerate(order):
-                fused[index] += weight / (RRF_K + rank + 1)
-                ranks[index][name] = rank + 1
-        best = sorted(fused, key=lambda i: (-fused[i], i))[:k]
-        return [(self.authorities[i], {"fused": fused[i], **ranks[i]}) for i in best]
+        scores = {name: scorer(text) for name, scorer in self.channels.items() if not channels or name in channels}
+        best = fuse(scores, k, allowed, weighted=not channels or len(channels) > 1)
+        return [(self.authorities[i], {"fused": score, **ranks}) for i, score, ranks in best]
 
     def _index(self, authority_id):
         if not hasattr(self, "_positions"):

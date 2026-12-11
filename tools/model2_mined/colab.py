@@ -11,9 +11,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 NOTEBOOK = REPO / "models" / "model_2" / "Model 2 - Legal Applicability Reranker.ipynb"
-ZIP = REPO / "data" / "Model 2 Training Data" / "model2-release-2.zip"
-# Kept beside the Release 1 copy rather than replacing it.
-OUTPUT = REPO / "data" / "Model 2 Training Data" / "Colab" / "Model 2 - Legal Applicability Reranker (Release 2).ipynb"
+ZIP = REPO / "data" / "Model 2 Training Data" / "model2-release-3.zip"
+# Kept beside the earlier releases' copies rather than replacing them.
+OUTPUT = REPO / "data" / "Model 2 Training Data" / "Colab" / "Model 2 - Legal Applicability Reranker (Release 3).ipynb"
 
 NOTE = ("\n\nThis Colab copy embeds the release ZIP. After you authorize Drive, it places the ZIP at the "
         "configured path on first run if it is missing.")

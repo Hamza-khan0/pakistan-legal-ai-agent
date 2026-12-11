@@ -4,9 +4,11 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
-Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. The Model 1 notebook implements the BERT and DistilBERT training pipeline. Supervised legal training and evaluation are pending.
+Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. Models 1, 2 and 3 each have a training notebook, a training release and a first trained run.
 
-The [evidence pipeline](docs/pipeline.md) (`python -m legal_ai`) connects the first three models. Model 1 finds a case's issues, the legal library is searched for each one, Model 2 ranks the authorities, and Model 3 decides whether they are enough. It searches again or asks for missing facts when they are not.
+The [evidence pipeline](docs/pipeline.md) (`python -m legal_ai`) connects the first three models. Model 1 finds a case's issues, the legal library is searched for each one, Model 2 ranks the authorities, and Model 3 decides whether they are enough. It searches again or asks for missing facts when they are not. The guide also reports [how each trained model measures up](docs/pipeline.md#how-the-three-models-measure-up) on held-out cases: Model 1 is usable after its output layers were refitted, Model 2 helps only in combination with the search order, and Model 3 is advisory until it is retrained and passes a check on real packages.
+
+The [rest of the system](docs/system.md) (`python -m legal_ai.system`) is built around that pipeline: it reads a case's documents into a case record, runs five specialist agents, a manager and a drafting agent on the evidence, checks every citation and argument in the draft, and produces a report for lawyer review with a way to record the lawyer's corrections. These stages use Claude and have been tested only with a scripted stand-in for it, so no real case has been run end to end yet.
 
 Open [the interactive system diagram](Pakistan%20Legal%20AI%20System%20Diagram.html) from a local checkout in your browser. It follows a fictional property dispute through case intake, evidence retrieval, legal analysis, verification, and lawyer review.
 

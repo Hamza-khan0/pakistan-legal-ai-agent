@@ -1,4 +1,4 @@
-"""Build Model 2 Release 2: court-citation supervision mined from decided cases, plus the authored pilot.
+"""Build Model 2 Release 2 or 3: court-citation supervision mined from decided cases, plus the authored pilot.
 
 Each mined query is the opening factual narrative of a licensed judgment with statutory citations
 masked, paired with a hypothesis (the court's framed question or the relief the proceeding seeks).
@@ -10,6 +10,11 @@ Candidates are statutory provisions from the cleaned laws release:
 * grade 0: provisions the court did not cite: three BM25 hard negatives and three provisions that
   courts cite often elsewhere (two from the positives' acts), excluding neighbouring provisions and
   provisions commonly cited alongside the cited ones.
+
+Release 3 (`--release 3`) is Release 2 plus six more grade-0 provisions per query: the highest-ranked
+uncited provisions the deployed library search (legal_ai.library) returns for that query. Model 2
+reranks that search's output, and the Release 2 model, trained without such candidates, ordered them
+worse than the search did.
 
 Inputs are trimmed to the notebook's token limits with the BERT uncased WordPiece vocabulary.
 
@@ -36,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[2] / "data"
 JUDGMENTS = ROOT / "Pakistani Court Judgments" / "Cleaned Judgments - Version 1" / "Judgment Library" / "judgments.jsonl"
 PILOT = ROOT / "Model 2 Training Data" / "Release 1"
 OUT = ROOT / "Model 2 Training Data" / "Release 2"
+OUT3 = ROOT / "Model 2 Training Data" / "Release 3"
 TOKENIZER = ROOT.parent / "models" / "model_1" / "Trained Checkpoints" / "bert" / "first-run" / "Tokenizer"
 QUERY_TOKENS, AUTHORITY_TOKENS = 256, 384
 SEED = 20261210
@@ -44,6 +50,9 @@ MAX_POSITIVES = 4
 HARD_NEGATIVES = 3
 POPULAR_NEGATIVES = 3
 POPULAR_SAME_ACT = 2
+SEARCH_NEGATIVES = 6       # Release 3: uncited provisions from the top of the deployed search
+SEARCH_DEPTH = 50          # how many search results the pipeline hands to Model 2
+SEARCH_FOLDS = 5
 GENERIC_SHARE = 0.04       # provisions cited in more than 4% of judgments count as routine
 COCITE_SHARE = 0.15        # P(n cited | p cited) above this keeps n out of p's negatives
 TOKEN = re.compile(r"[a-z0-9]+")
@@ -229,7 +238,40 @@ def excluded_negatives(cited, order, cocite, cite_docs, positions):
     return blocked
 
 
-def build(output, seed=SEED, tokenizer_path=TOKENIZER, all_sources=False):
+def search_negatives(mined, authorities, per_query):
+    """For each mined query, the best uncited provisions the deployed library search returns.
+
+    The search's citing-context channel indexes each provision with the facts of the training cases
+    that cited it. A training query would therefore find its own positives through its own facts, so
+    training queries are searched in folds, each against an index built without that fold's queries.
+    Validation and test queries use the full training index, as the deployed search does."""
+    import numpy as np
+    from legal_ai.library import BM25 as SearchBM25, fuse
+    pids = sorted(authorities)
+    texts = [authorities[pid]["text"] for pid in pids]
+    keywords = SearchBM25(texts)
+    fold_of = {m["qid"]: int(sha256(m["qid"].encode()).hexdigest(), 16) % SEARCH_FOLDS
+               for m in mined if m["split"] == "train"}
+
+    def citing_index(leave_out):
+        contexts = defaultdict(list)
+        for m in mined:
+            if m["split"] == "train" and fold_of[m["qid"]] != leave_out:
+                for pid in m["positives"]:
+                    contexts[pid].append(m["text"])
+        return SearchBM25([" ".join([text, *contexts.get(pid, [])]) for pid, text in zip(pids, texts)])
+
+    indexes = {fold: citing_index(fold) for fold in (None, *range(SEARCH_FOLDS))}
+    found = {}
+    for m in mined:
+        citing = indexes[fold_of.get(m["qid"])]
+        allowed = np.array([pid not in m["blocked"] and pid not in m["used"] for pid in pids])
+        best = fuse({"citing_context": citing.scores(m["text"]), "keywords": keywords.scores(m["text"])}, SEARCH_DEPTH)
+        found[m["qid"]] = [pids[i] for i, _, _ in best if allowed[i]][:per_query]
+    return found
+
+
+def build(output, seed=SEED, tokenizer_path=TOKENIZER, all_sources=False, from_search=0):
     rng = random.Random(seed)
     tokenizer = load_tokenizer(tokenizer_path)
     provisions, authorities, order = catalogue(tokenizer)
@@ -256,6 +298,7 @@ def build(output, seed=SEED, tokenizer_path=TOKENIZER, all_sources=False):
     selected = sorted((c for _, c in best.values()), key=lambda c: c["judgment"]["judgment_id"])
 
     query_rows, pair_rows, comparisons, used = [], [], [], set()
+    mined = []
     seen_facts = set()
     counts = defaultdict(Counter)
     for case in selected:
@@ -329,6 +372,43 @@ def build(output, seed=SEED, tokenizer_path=TOKENIZER, all_sources=False):
             counts[split]["comparisons"] += 1
         counts[split]["queries"] += 1
         counts[split]["hypothesis: " + query["hypothesis_basis"]] += 1
+        mined.append({"qid": qid, "split": split, "text": text, "positives": positives, "blocked": blocked,
+                      "used": {pid for pid, _, _ in candidates}, "pairs": current})
+
+    if from_search:
+        # Insert each query's search negatives straight after its other pairs and comparisons.
+        found = search_negatives(mined, authorities, from_search)
+        extra_pairs, extra_comparisons = {}, {}
+        for m in mined:
+            qid, split = m["qid"], m["split"]
+            extra_pairs[qid], extra_comparisons[qid] = [], []
+            for pid in found[qid]:
+                used.add(pid)
+                pair = {"id": f"{qid}/{pid}", "query_id": qid, "authority_id": pid, "split": split,
+                        "applicability_grade": 0, "factual_applicability": None,
+                        "legal_ingredient_matching": None, "exception_or_conflict": None,
+                        "authority_stance": None, "evidence_alignment": [],
+                        "label_source": "court citation",
+                        "annotation_reason": "not cited; retrieved by the library search"}
+                extra_pairs[qid].append(pair)
+                counts[split]["candidates"] += 1
+                counts[split]["grade_0"] += 1
+                counts[split]["search negatives"] += 1
+                for positive in m["pairs"]:
+                    if positive["applicability_grade"] > 0:
+                        extra_comparisons[qid].append({
+                            "query_id": qid, "split": split, "preferred_pair_id": positive["id"],
+                            "other_pair_id": pair["id"], "grade_margin": positive["applicability_grade"]})
+                        counts[split]["comparisons"] += 1
+
+        def with_extras(table, extras):
+            out = []
+            for index, row in enumerate(table):
+                out.append(row)
+                if index + 1 == len(table) or table[index + 1]["query_id"] != row["query_id"]:
+                    out += extras[row["query_id"]]
+            return out
+        pair_rows, comparisons = with_extras(pair_rows, extra_pairs), with_extras(comparisons, extra_comparisons)
 
     # Ship the whole provision catalogue so a run can also rank every provision for a query.
     mined_authorities = [authorities[pid] for pid in sorted(authorities)]
@@ -348,7 +428,7 @@ def build(output, seed=SEED, tokenizer_path=TOKENIZER, all_sources=False):
         "ranking-comparisons": pilot_comparisons + comparisons,
     }
     stats = statistics(query_rows, pair_rows, authorities)
-    write(output, tables, counts, stats, provisions)
+    write(output, tables, counts, stats, provisions, from_search)
     return tables, counts, stats
 
 
@@ -365,7 +445,7 @@ def statistics(query_rows, pair_rows, authorities):
             "courts": Counter(q["fact_source"]["court"] for q in query_rows)}
 
 
-def write(output, tables, counts, stats, provisions):
+def write(output, tables, counts, stats, provisions, from_search=0):
     staging = output.with_name(output.name + ".partial")
     if staging.exists():
         shutil.rmtree(staging)
@@ -385,7 +465,11 @@ def write(output, tables, counts, stats, provisions):
         "label_sources": {
             "court citation": "Mined: positives are provisions the deciding court cited (grade 1) or quoted or "
                               "repeatedly cited (grade 2); grade 0 provisions were not cited. Classification heads "
-                              "and evidence alignment are unassessed.",
+                              "and evidence alignment are unassessed." +
+                              (f" {from_search} of each query's grade-0 provisions are the best uncited results of the "
+                               f"deployed library search (top {SEARCH_DEPTH}); training queries were searched in "
+                               f"{SEARCH_FOLDS} folds so that none finds its positives through its own facts."
+                               if from_search else ""),
             "assistant-authored pilot": "Release 1 annotations with all four heads and evidence alignment.",
         },
         "shared_authorities": "Statute provision records have split null: the same provision catalogue serves "
@@ -411,13 +495,16 @@ def write(output, tables, counts, stats, provisions):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=OUT)
+    parser.add_argument("--release", type=int, choices=(2, 3), default=2,
+                        help="3 adds each query's best uncited library-search results as grade-0 candidates.")
+    parser.add_argument("--output", type=Path, help="Defaults to the release's folder.")
     parser.add_argument("--tokenizer", type=Path, default=TOKENIZER,
                         help="Local directory with the bert-base-uncased fast tokenizer files.")
     parser.add_argument("--all-sources", action="store_true",
                         help="Also take query text from collections without a stated licence (see collect).")
     args = parser.parse_args()
-    build(args.output, tokenizer_path=args.tokenizer, all_sources=args.all_sources)
+    build(args.output or (OUT3 if args.release == 3 else OUT), tokenizer_path=args.tokenizer,
+          all_sources=args.all_sources, from_search=SEARCH_NEGATIVES if args.release == 3 else 0)
 
 
 if __name__ == "__main__":

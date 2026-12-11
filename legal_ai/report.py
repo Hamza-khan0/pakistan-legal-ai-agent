@@ -51,6 +51,8 @@ def markdown(report):
                 f"*Status:* **{result['status']}** · gate: {final['gate']}" +
                 (f" · authority gap {_pct(final['probabilities']['authority_gap'])}, fact gap {_pct(final['probabilities']['fact_gap'])}"
                  if final["probabilities"] else ""), ""]
+        if final.get("advisory"):
+            out += [f"> {final['advisory']}", ""]
         if issue.get("note"):
             out += [f"*Note:* {issue['note']}", ""]
         if result["library_gap"]:

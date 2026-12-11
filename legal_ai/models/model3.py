@@ -114,6 +114,10 @@ class SufficiencyGate:
         require(signature["acts"] == list(ACTS) and signature["stances"] == list(STANCES), "Model 3 bundle label order differs.")
         require(signature["fusion"] == [FUSION_BLOCKS, FUSION_HEADS, SET_LAYERS], "Model 3 bundle architecture differs.")
         self.thresholds = meta["thresholds"]
+        # Whether the gate's decisions held up on packages the pipeline itself built
+        # (python -m legal_ai.evaluate_gate check --write). An unmeasured bundle is not relied on.
+        self.deployed_check = meta.get("deployed_check")
+        self.reliable = bool(self.deployed_check and self.deployed_check.get("reliable"))
         self.device = run_on or device()
         self.model = build(BertConfig.from_dict(signature["encoder"]))
         self.model.load_state_dict(load_file(str(folder / "model.safetensors"), device="cpu"), strict=True)

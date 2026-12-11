@@ -1,13 +1,13 @@
 # The evidence pipeline (PH-RAG)
 
-`legal_ai` runs the **Find evidence with PH-RAG** stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case:
+`legal_ai` runs the **Find evidence with PH-RAG** stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case. The [system guide](system.md) covers the stages around it:
 
 1. **Model 1 · What should we search for?** reads the facts with the client's objective, jurisdiction and procedural stage. It names the areas of law, the implicit issues, possible remedies and missing facts.
 2. **Search the legal library.** Each issue becomes a query that searches the library by keywords, by citing context and, when available, by meaning.
-3. **Model 2 · Which authorities fit?** ranks the candidates by applicability to the facts and the issue.
+3. **Model 2 · Which authorities fit?** scores each candidate's applicability to the facts and the issue. The package order combines Model 2's rank with the search's rank.
 4. **Model 3 · Do we have enough?** checks whether the top six authorities cover the issue and packages them as supporting, adverse or neutral.
 
-When the evidence falls short, the pipeline follows the diagram's branches:
+When the evidence falls short and Model 3 is [relied on](#model-3-is-advisory-until-it-passes-a-check), the pipeline follows the diagram's branches:
 - **Missing authority:** search again. A narrower search covers the Acts Model 3 predicts and keeps the authorities it retained; a broader one searches twice as deep with no Act filter.
 - **Missing fact:** ask the client. With `--interactive` the answer is added to the facts and the issue is checked again; otherwise the issue stops at *needs client facts*.
 - **After two retries:** qualify or withhold the conclusion.
@@ -34,9 +34,9 @@ report = pipeline.run(Case(facts="...", objective="...", jurisdiction="Punjab"))
 
 | Component | Where it looks | Status |
 |---|---|---|
-| Model 1 | `models/model_1/Trained Checkpoints/bert/first-run/Inference` | Run `python -m legal_ai.models.model1` once. It exports the newest verified training checkpoint. |
+| Model 1 | `models/model_1/Trained Checkpoints/bert/first-run/Inference` | Run `python -m legal_ai.models.model1` once to export the newest verified training checkpoint, then `python -m tools.model1_calibration.recalibrate` to refit its output layers and set its thresholds. |
 | Model 2 | `models/model_2/Training Checkpoints/bert-release2/Inference` | **Required.** Copy the folder from **My Drive → Pakistan Legal AI → Model 2 → Training Checkpoints → bert-release2 → Inference**. |
-| Model 3 | `models/model_3/Training Checkpoints/bert-release1/Inference` | Copy it from Drive once training finishes. Until then a stand-in packages Model 2's top six as **unchecked**. It never claims the evidence is sufficient. |
+| Model 3 | `models/model_3/Training Checkpoints/bert-release1/Inference` | Copy it from Drive. Without it a stand-in packages the top six as **unchecked**. With it, the gate is advisory until it passes the check below. |
 | Library | `data/Model 2 Training Data/Release 2` | The 2,877 statute provisions Models 2 and 3 were trained on. |
 | Vectors | the local Hugging Face cache | Optional. See below. |
 
@@ -73,6 +73,58 @@ python -c "from sentence_transformers import SentenceTransformer; SentenceTransf
 
 The catalogue's vectors are then built on first use and cached in `data/Legal Library Index`. Rerun `evaluate_search` to set the meaning channel's weight.
 
+## How the three models measure up
+
+Each trained model was scored on held-out cases in the role the pipeline gives it. None of the labels has had lawyer review, so these figures measure agreement with courts' citations and with the assistant-authored issue labels.
+
+### Model 1 finds the issue once its output layers are refitted
+
+The first training run masked every label nobody had assessed, and each record carries about one assessed negative per head. The model therefore learned to score almost every label near 1. `python -m tools.model1_calibration.recalibrate` keeps the encoders and cross-attention as trained, refits the four output layers with unassessed labels as down-weighted negatives, and picks a threshold per head on validation. Test split, 45 cases:
+
+| | Top issue correct | Top two contain a correct issue | Issue labels returned per case (median) | Issue F1 |
+|---|---:|---:|---:|---:|
+| As trained, threshold 0.5 | 0.64 | 0.91 | 23 of 29 | 0.09 |
+| Refitted, calibrated threshold | 0.91 | 0.98 | 1 | 0.91 |
+
+Domains, remedies and missing facts improve the same way (top label correct 0.76 → 0.96, 0.77 → 0.94 and 0.71 → 0.93). The pipeline keeps every issue at or above the threshold, at most three. When none reaches it, the two most likely issues are kept and marked. The test split is small, and its issue labels come from the same authoring process as training.
+
+The refit changes `model.safetensors` in the bundle and keeps the original layers beside it in `heads-as-trained.safetensors`, so the tool can be rerun. The notebook now trains this way from the start (run ID `second-run`): unassessed labels count as negatives at weight 0.1, and the run exports an `Inference` bundle with calibrated thresholds.
+
+### Model 2 helps only when combined with the search order
+
+`python -m legal_ai.evaluate_rerank` gives Model 2 the search's top 50 for each held-out court-citation query and counts how many of the provisions the court cited reach the package of six.
+
+| Order of the top 50 | Validation recall@6 | Any cited provision in the six | Test recall@6 | Any cited provision in the six |
+|---|---:|---:|---:|---:|
+| Search order | 0.267 | 0.503 | 0.241 | 0.457 |
+| Model 2 alone | 0.185 | 0.377 | 0.187 | 0.314 |
+| Combined (used) | 0.308 | 0.585 | 0.262 | 0.471 |
+
+Model 2 alone orders the candidates worse than the search that found them. Its training lists (Release 2) hold three keyword matches and three popular provisions as wrong answers, which are much easier to reject than the search's own near-misses. The pipeline therefore adds the two ranks: `1/(20 + search rank) + 0.5/(20 + Model 2 rank)`. The weight was chosen on validation. On validation the gain over the search order is 0.040 (95% interval 0.013 to 0.070); on test it is 0.021 (−0.011 to 0.055), so the gain there is not established.
+
+[Release 3](data/model-2-training.md) adds each query's six best uncited search results as wrong answers, so a retrained Model 2 learns the comparison it faces in the pipeline. After retraining, set `LEGAL_AI_MODEL2` to the new bundle and rerun `evaluate_rerank`: Model 2 alone should beat the search order before it is trusted with more weight.
+
+### Model 3 is advisory until it passes a check
+
+On its own held-out packages (Release 1, built by removing provisions from what a court cited), Model 3 separates gaps weakly: authority-gap AUROC 0.68 on validation and 0.65 on test, fact-gap 0.62 and 0.67. The thresholds exported with it (0.08 and 0.03) flag almost everything: it let 8% of sufficient test packages through. `python -m legal_ai.evaluate_gate calibrate --write` replaces them with the pair that gives the best balance over the four decisions on validation (0.62 and 0.17). On test that raises decision accuracy from 0.30 to 0.51 and the share of sufficient packages let through to 45%, while 31% of packages with a gap also pass.
+
+The packages the pipeline builds are different: six provisions from the search and Model 2, of which usually none or one was cited by the court. `python -m legal_ai.evaluate_gate deployed` scores the gate on those, and `check` asks whether its authority-gap score separates packages that hold every essential provision from packages that do not:
+
+| Pipeline packages | Packages | Missing an essential provision | Authority-gap AUROC (95% interval) |
+|---|---:|---:|---|
+| Validation queries | 159 | 129 | 0.51 (0.40 to 0.63) |
+| Test queries | 140 | 111 | 0.40 (0.29 to 0.52) |
+
+That is no better than chance. `check --write` records the result in the bundle, and the pipeline relies on the gate only when the interval's lower end is at least 0.6. Until then the gate is **advisory**: its decision, probabilities, package and open questions are reported, every issue's status is *unchecked*, and no search-again or clarification loop runs on it. `Pipeline(..., follow_gate=True)` overrides this.
+
+[Model 3 Release 2](data/model-3-training.md) fills each training package with the search's own uncited results. After retraining on it, run `deployed` and `check --write` again; the pipeline starts following the gate when the check passes.
+
+```powershell
+python -m legal_ai.evaluate_rerank --split validation --save rerank-validation.json
+python -m legal_ai.evaluate_gate deployed --ranks rerank-validation.json --out deployed-validation.json
+python -m legal_ai.evaluate_gate check deployed-validation.json --write
+```
+
 ## Issues from Model 1
 
 [`issue_catalogue.json`](../legal_ai/issue_catalogue.json) turns each of Model 1's 29 issue labels into a research question and a **hypothesis**, the claim Models 2 and 3 test. Hypotheses are worded like the ones those models were trained on, such as *"The accused should be released on bail."* Each entry also lists:
@@ -83,7 +135,9 @@ The catalogue is assistant-authored and not reviewed by a lawyer.
 
 ## Known limits
 
-- **Model 1 is uncalibrated.** On its validation split, a median of 23 of its 29 issue labels score at least 0.5 for a case. Training masked every label that was not explicitly assessed, and each record has about one assessed negative per head, so the model learned to rate unassessed labels near 1. Its ranking still carries signal: the top issue is correct 70% of the time and the top two contain a correct issue 83% of the time. The pipeline therefore takes the **top two issues** and the **top three missing facts**. Retraining Model 1 with more negatives, or calibrating it, would fix this at the source.
+- **Model 1's encoders are from the first run.** Only its output layers were refitted. A full retrain with the notebook's new loss may do better, and its 29 issue labels cover only the kinds of case in its training data.
+- **Model 2 and Model 3 need retraining on the new releases.** Model 2 does not yet order the search's candidates better than the search, and Model 3 cannot yet tell a complete pipeline package from an incomplete one. Both were trained on wrong answers unlike the ones the search returns.
+- **Most packages are incomplete by the courts' standard.** For about four in five held-out queries, the six authorities miss a provision the court relied on, and for about half they hold none. The search's top 50 contains about two-thirds of the cited provisions, so better ordering can recover part of this.
 - **Twelve Acts only.** Family, tenancy, service, arbitration and specific-relief matters turn on enactments the library does not hold, such as the Muslim Family Laws Ordinance, rent laws, the Specific Relief Act and the Arbitration Act. For these issues the report says so, and Model 3 will tend to report a missing authority. The cleaned law corpus (`data/Pakistani Laws`) contains many of these laws as page passages but not as provisions yet.
 - **Statutes, not precedents.** Judgments are not searched yet, and neither is the legal-relationship graph in the diagram.
 - **OCR noise.** Some catalogue provisions carry OCR errors that defeat keyword search. CrPC s.498 reads "admission to bah", and only four training cases cite it, so a pre-arrest bail query misses it.

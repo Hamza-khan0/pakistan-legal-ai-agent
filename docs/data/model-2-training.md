@@ -2,9 +2,34 @@
 
 The [original architecture](../../Pakistan%20Legal%20AI%20System%20Diagram.html) gives Model 2 the facts, a legal hypothesis and a candidate authority. It learns factual applicability, legal ingredient matching, exceptions or conflicts, supporting or adverse stance, and relative applicability.
 
-**Release 2** is the current training release. It adds 1,554 queries mined from decided cases to the 58-query Release 1 pilot, which it carries forward unchanged. Release 1 remains available for reference and is described [at the end of this guide](#release-1-pilot).
+**Release 3** is the current training release. It is Release 2 with six more wrong candidates per court-citation query: the best uncited results of the library search the pipeline runs. [Release 3](#release-3-the-searchs-own-wrong-answers) explains why. Release 2 added 1,554 queries mined from decided cases to the 58-query Release 1 pilot, which is carried forward unchanged and described [at the end of this guide](#release-1-pilot).
+
+## Release 3: the search's own wrong answers
+
+The model trained on Release 2 was tested in the role the pipeline gives it: reordering the search's top 50 provisions for a held-out query. It put fewer court-cited provisions in the top six than the search order did (test recall@6 0.187 against 0.241). The [pipeline guide](../pipeline.md#how-the-three-models-measure-up) has the figures. Release 2's wrong candidates are three keyword matches and three popular provisions. The search's own near-misses are provisions that cases like this one do cite, which is a harder comparison and one Release 2 never shows.
+
+Release 3 adds, for each court-citation query, the six highest-ranked provisions of the deployed search that the court did not cite (reason *"not cited; retrieved by the library search"*). Neighbouring sections of a cited provision and provisions usually cited with it are excluded, as for the other negatives.
+
+- **No leakage through the search.** The search's citing-context channel indexes each provision with the facts of training cases that cited it. A training query would find its own facts there and its cited provisions would rank unrealistically high. Training queries are therefore split into five folds, and each fold is searched with an index built without that fold's cases. Validation and test queries use the index built from all training cases, as in deployment.
+- **Everything else is Release 2.** Queries, positives, the six original negatives, the pilot, splits and the catalogue are unchanged. Rebuilding Release 2 with the same builder reproduces its files exactly.
+
+| Split | Court-citation queries | Pilot queries | Candidate pairs | Search negatives added | Ranking comparisons |
+|---|---:|---:|---:|---:|---:|
+| Train | 1,255 | 38 | 18,703 | 7,530 | 45,042 |
+| Validation | 159 | 9 | 2,377 | 954 | 5,795 |
+| Test | 140 | 11 | 2,081 | 840 | 4,953 |
+
+Each court-citation list now has 13–16 candidates. On these lists the citing-context ranker falls from nDCG@3 0.614 to 0.226 on test and citation popularity from 0.541 to 0.364, because their favourite provisions are now among the wrong answers. A trained model has to beat 0.364 on the fixed lists, and in the pipeline it has to beat the search order.
+
+**Train on it.** Use **Model 2 Training Data → Colab → Model 2 - Legal Applicability Reranker (Release 3).ipynb**, which embeds the ZIP, on a T4 runtime. The run ID is `bert-release3` and the other defaults are unchanged; an epoch is still 1,293 steps, each with a longer candidate list. Copy the run's `Inference` folder to `models/model_2/Training Checkpoints/bert-release3/Inference`, set `LEGAL_AI_MODEL2` to it and run `python -m legal_ai.evaluate_rerank --split validation`.
+
+**Rebuild it.** `python -m tools.model2_mined.build --release 3` writes **Release 3** and `model2-release-3.zip`. `python -m tools.model2_mined.colab` regenerates the portable notebook.
+
+**A stopgap without a GPU.** `python -m tools.model2_calibration.refit` keeps the Release 2 model's encoders and cross-attention and refits only its final scoring layer on Release 3. It changes the bundle only if the refit does better on validation in the pipeline's own ranking test.
 
 ## Release 2 at a glance
+
+The figures in this and the following sections describe Release 2. Release 3 changes only the candidate lists.
 
 | Split | Court-citation queries | Pilot queries | Candidate pairs | Ranking comparisons |
 |---|---:|---:|---:|---:|

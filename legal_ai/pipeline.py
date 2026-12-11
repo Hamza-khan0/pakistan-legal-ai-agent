@@ -1,7 +1,7 @@
 """PH-RAG: Model 1 → search → Model 2 → Model 3, with the diagram's retry loop.
 
-For each issue the pipeline searches the library, has Model 2 rank the candidates, and asks the gate
-whether the top authorities are enough:
+For each issue the pipeline searches the library, has Model 2 score the candidates, orders them by the
+search rank and Model 2's rank together, and asks the gate whether the top authorities are enough:
 
 - missing authority → search again, narrower (the Acts Model 3 predicts) or broader (deeper, no filter);
 - missing fact → ask the client, through the `clarify` callback when one is given;
@@ -17,6 +17,18 @@ from .models.common import ACT_NAMES, BundleError
 from .text import fit_facts
 
 QUERY_LIMIT = 256
+# How the evidence package is ordered: reciprocal-rank fusion of the search order and Model 2's order,
+# with Model 2 at RERANK_WEIGHT. Measured on Model 2's held-out court-citation queries
+# (python -m legal_ai.evaluate_rerank): Model 2's order alone puts fewer court-cited provisions in the
+# top six than the search order does, and the fusion puts more than either. docs/pipeline.md has the figures.
+RERANK_WEIGHT, RERANK_K = 0.5, 20
+
+
+def fuse_ranks(search_order, model_order, weight=RERANK_WEIGHT, k=RERANK_K):
+    """Order ids by 1/(k + search rank) + weight/(k + Model 2 rank), best first."""
+    search_rank = {a: r for r, a in enumerate(search_order)}
+    model_rank = {a: r for r, a in enumerate(model_order)}
+    return sorted(search_order, key=lambda a: -(1 / (k + search_rank[a]) + weight / (k + model_rank[a])))
 
 
 @dataclass
@@ -28,6 +40,8 @@ class Case:
     issues: list = field(default_factory=list)   # supplied issues; when empty Model 1 finds them
 
 
+ADVISORY = ("Model 3's decision is advisory: it has not yet told complete packages from incomplete ones "
+            "on packages this pipeline built, so it is reported but not acted on.")
 STATUS = {
     "proceed": "covered",
     "proceed_unchecked": "unchecked",
@@ -37,18 +51,27 @@ STATUS = {
 
 
 class Pipeline:
-    # Model 1 (first-run) is uncalibrated: a median of 23 of its 29 issue labels score >= 0.5 on its
-    # validation split, because unassessed labels were masked out of its loss. Its ranking is useful
-    # (top-1 issue correct 70%, top-2 contains a correct issue 83%), so issues and missing facts are
-    # chosen by rank, with the threshold only as a floor.
+    # Model 1's labels are kept when they reach the per-head thresholds calibrated into its bundle
+    # (tools/model1_calibration), at most `issue_limit` issues and `fact_limit` missing facts. A bundle
+    # without calibrated thresholds falls back to 0.5; pass issue_threshold or fact_threshold to override.
     def __init__(self, library, reranker, gate, issue_finder=None, catalogue=None, candidates=50, package_size=6,
-                 max_retries=2, issue_threshold=0.5, issue_limit=2, fact_threshold=0.5, fact_limit=3, clarify=None):
+                 max_retries=2, issue_threshold=None, issue_limit=3, fact_threshold=None, fact_limit=3, clarify=None,
+                 rerank_weight=RERANK_WEIGHT, follow_gate=None):
         self.library, self.reranker, self.gate, self.issue_finder = library, reranker, gate, issue_finder
         self.catalogue = catalogue if catalogue is not None else load_catalogue()
         self.candidates, self.package_size, self.max_retries = candidates, package_size, max_retries
-        self.issue_threshold, self.issue_limit = issue_threshold, issue_limit
-        self.fact_threshold, self.fact_limit = fact_threshold, fact_limit
-        self.clarify = clarify
+        calibrated = issue_finder.thresholds if issue_finder is not None else {}
+        self.thresholds = {head: calibrated.get(head, 0.5) for head in ("domains", "implicit_issues", "possible_remedies", "missing_facts")}
+        if issue_threshold is not None:
+            self.thresholds["implicit_issues"] = issue_threshold
+        if fact_threshold is not None:
+            self.thresholds["missing_facts"] = fact_threshold
+        self.issue_limit, self.fact_limit = issue_limit, fact_limit
+        self.clarify, self.rerank_weight = clarify, rerank_weight
+        # A gate whose decisions have not held up on the pipeline's own packages is advisory: its
+        # opinion is reported, but no search-again or clarification loop runs on it and no issue is
+        # reported as covered. `follow_gate` overrides what the gate's bundle records.
+        self.follow_gate = getattr(gate, "reliable", True) if follow_gate is None else follow_gate
         if issue_finder is not None:
             check_coverage(self.catalogue, issue_finder.catalog["implicit_issues"], self.library.act_names())
 
@@ -97,12 +120,12 @@ class Pipeline:
             scores, parts = self.issue_finder.scores(case.facts, case.objective, case.jurisdiction, case.procedural_stage)
             report["model1"] = {
                 "windows_read": parts,
-                **{head: self._top(scores[head], self.fact_threshold if head == "missing_facts" else self.issue_threshold,
-                                   self.fact_limit if head == "missing_facts" else 3)
+                "thresholds": dict(self.thresholds),
+                **{head: self._top(scores[head], self.thresholds[head], self.fact_limit if head == "missing_facts" else 3)
                    for head in scores},
             }
             if not issues:
-                issues = from_model1(scores["implicit_issues"], self.catalogue, self.issue_threshold, self.issue_limit)
+                issues = from_model1(scores["implicit_issues"], self.catalogue, self.thresholds["implicit_issues"], self.issue_limit)
             client_requests += [fact_request(label) for label, _ in report["model1"]["missing_facts"]]
         elif not issues:
             raise ValueError("Model 1 is not loaded, so the case must list its issues.")
@@ -123,9 +146,10 @@ class Pipeline:
 
     def components(self):
         return {
-            "model1": "loaded" if self.issue_finder is not None else "not loaded",
-            "model2": "loaded",
-            "gate": self.gate.name,
+            "model1": "not loaded" if self.issue_finder is None else
+                      "loaded, calibrated thresholds" if self.issue_finder.calibrated else "loaded, thresholds not calibrated",
+            "model2": f"loaded, fused with the search order at weight {self.rerank_weight}",
+            "gate": self.gate.name if self.follow_gate else self.gate.name + ", advisory",
             "library": f"{len(self.library.authorities)} provisions of {len(self.library.act_names())} Acts",
             "vectors": self.library.vector_status,
         }
@@ -146,7 +170,9 @@ class Pipeline:
             query = " ".join((fitted, issue.hypothesis, issue.question))
             found = self.library.search(query, k=depth, acts=acts)
             pool = list(dict.fromkeys([*carried, *(a.id for a, _ in found)]))
-            ranked = self.reranker.rerank(fitted, issue.hypothesis, [(i, self.library.by_id[i].text) for i in pool])
+            scored = self.reranker.rerank(fitted, issue.hypothesis, [(i, self.library.by_id[i].text) for i in pool])
+            by_id = {r["authority_id"]: r for r in scored}
+            ranked = [by_id[i] for i in fuse_ranks(pool, [r["authority_id"] for r in scored], self.rerank_weight)]
             package = [self.library.by_id[r["authority_id"]] for r in ranked[:self.package_size]]
             result = self.gate.assess(fitted, issue.hypothesis, package, ranked, retries, self.max_retries)
             rounds.append({
@@ -156,6 +182,9 @@ class Pipeline:
                 "facts_omitted": len(omitted),
             })
             kinds = {a["kind"]: a for a in result["actions"]}
+            if not self.follow_gate:
+                result["advisory"] = ADVISORY
+                break
             if len(rounds) > self.max_retries + 2:      # a gate that never stops asking
                 break
             if "search_narrower" in kinds or "search_broader" in kinds:
@@ -177,6 +206,8 @@ class Pipeline:
                     continue
             break
         status = next((STATUS[a["kind"]] for a in result["actions"] if a["kind"] in STATUS), "qualified")
+        if not self.follow_gate:
+            status = "unchecked"
         gap = None
         if issue.beyond_library:
             gap = ("This issue usually turns on " + ", ".join(issue.beyond_library) +

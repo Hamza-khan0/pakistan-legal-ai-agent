@@ -6,7 +6,7 @@ from legal_ai.issues import Issue, load_catalogue
 from legal_ai.models.model1 import IssueFinder
 from legal_ai.models.model2 import Reranker
 from legal_ai.models.model3 import StandInGate, SufficiencyGate
-from legal_ai.pipeline import Case, Pipeline
+from legal_ai.pipeline import Case, Pipeline, fuse_ranks
 from legal_ai.report import markdown
 
 CPU = torch.device("cpu")
@@ -86,7 +86,7 @@ def test_a_gate_that_never_settles_is_cut_off(library, reranker):
 def test_case_with_tiny_models_end_to_end(library, reranker, model1_bundle, model3_bundle):
     finder = IssueFinder(model1_bundle, run_on=CPU)
     gate = SufficiencyGate(model3_bundle, run_on=CPU)
-    pipeline = Pipeline(library, reranker, gate, finder, issue_limit=2, max_retries=1)
+    pipeline = Pipeline(library, reranker, gate, finder, issue_limit=2, max_retries=1, follow_gate=True)
     report = pipeline.run(Case(facts=FACTS, objective="Release on bail", jurisdiction="Punjab"))
     assert 1 <= len(report["issues"]) <= 2
     for issue in report["issues"]:
@@ -110,3 +110,63 @@ def test_catalogue_covers_every_model1_issue(model1_catalog, library):
     catalogue = load_catalogue()
     assert set(catalogue) == set(model1_catalog["implicit_issues"])
     assert {a for e in catalogue.values() for a in e["acts"]} <= set(library.act_names())
+
+
+def test_package_order_fuses_search_rank_with_model2_rank():
+    search, model = ["a", "b", "c", "d"], ["d", "c", "b", "a"]
+    assert fuse_ranks(search, model, weight=0) == search
+    assert fuse_ranks(search, model, weight=100) == model
+    # At equal weight the ends tie and the search order breaks the tie.
+    assert fuse_ranks(search, model, weight=1, k=1) == ["a", "d", "b", "c"]
+
+
+def test_pipeline_uses_the_thresholds_calibrated_into_model1(library, reranker, model1_bundle, tmp_path):
+    import json
+    import shutil
+    assert not IssueFinder(model1_bundle, run_on=CPU).calibrated
+    calibrated = tmp_path / "Inference"
+    shutil.copytree(model1_bundle, calibrated)
+    meta = json.loads((calibrated / "model.json").read_text(encoding="utf-8"))
+    meta["thresholds"] = {"domains": 0.6, "implicit_issues": 0.99, "possible_remedies": 0.4, "missing_facts": 0.7}
+    (calibrated / "model.json").write_text(json.dumps(meta), encoding="utf-8")
+    finder = IssueFinder(calibrated, run_on=CPU)
+    pipeline = Pipeline(library, reranker, StandInGate(), finder)
+    assert finder.calibrated and pipeline.thresholds == meta["thresholds"]
+    assert Pipeline(library, reranker, StandInGate(), finder, issue_threshold=0.2).thresholds["implicit_issues"] == 0.2
+    # No label of a random model reaches 0.99, so the two most likely issues are kept and marked.
+    report = pipeline.run(Case(facts=FACTS))
+    assert len(report["issues"]) == 2
+    assert all("below Model 1's 0.99 threshold" in issue["issue"]["note"] for issue in report["issues"])
+
+
+def test_an_unproven_gate_is_reported_but_not_acted_on(library, reranker, model3_bundle, tmp_path):
+    import json
+    import shutil
+    # A gate that asks for another search would normally start a second round.
+    gate = ScriptedGate("search_narrower", "proceed")
+    gate.reliable = False
+    result = Pipeline(library, reranker, gate).run_issue(FACTS, ISSUE)
+    assert len(result["rounds"]) == 1 and len(gate.calls) == 1
+    assert result["status"] == "unchecked" and "advisory" in result["final"]["advisory"]
+    # A "proceed" from an unproven gate is not reported as covered either.
+    gate = ScriptedGate("proceed")
+    gate.reliable = False
+    assert Pipeline(library, reranker, gate).run_issue(FACTS, ISSUE)["status"] == "unchecked"
+    # A trained bundle with no recorded check is unproven, and the report says so.
+    pipeline = Pipeline(library, reranker, SufficiencyGate(model3_bundle, run_on=CPU))
+    report = pipeline.run(Case(facts=FACTS, issues=[{"question": ISSUE.question, "hypothesis": ISSUE.hypothesis}]))
+    assert report["issues"][0]["status"] == "unchecked" and len(report["issues"][0]["rounds"]) == 1
+    assert report["next_step"].startswith("proceed with caution")
+    assert pipeline.components()["gate"].endswith("advisory") and "advisory" in markdown(report)
+    # follow_gate overrides what the gate records.
+    gate = ScriptedGate("search_narrower", "proceed")
+    gate.reliable = False
+    assert len(Pipeline(library, reranker, gate, follow_gate=True).run_issue(FACTS, ISSUE)["rounds"]) == 2
+    # A bundle is relied on only once a check on pipeline packages is recorded in it.
+    assert not SufficiencyGate(model3_bundle, run_on=CPU).reliable
+    checked = tmp_path / "Inference"
+    shutil.copytree(model3_bundle, checked)
+    meta = json.loads((checked / "model.json").read_text(encoding="utf-8"))
+    meta["deployed_check"] = {"authority_gap_auroc": 0.8, "interval_95": [0.7, 0.9], "reliable": True}
+    (checked / "model.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert SufficiencyGate(checked, run_on=CPU).reliable

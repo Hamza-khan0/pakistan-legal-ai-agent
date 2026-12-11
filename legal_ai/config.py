@@ -25,3 +25,6 @@ INDEX = _path("LEGAL_AI_INDEX", DATA / "Legal Library Index")
 
 # Sentence-embedding model for meaning-based search. "none" turns vector search off.
 EMBEDDING_MODEL = os.environ.get("LEGAL_AI_EMBEDDING", "Qwen/Qwen3-Embedding-0.6B")
+
+# Lawyers' corrections to the system's reports (python -m legal_ai.review). Holds case details, so it stays out of Git.
+FEEDBACK = _path("LEGAL_AI_FEEDBACK", DATA / "Lawyer Feedback" / "feedback.jsonl")

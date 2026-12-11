@@ -1,4 +1,8 @@
-"""Build the Model 3 evidence-sufficiency release from the Model 2 Release 2 queries.
+"""Build a Model 3 evidence-sufficiency release from a Model 2 release's queries.
+
+Release 1 is built from Model 2 Release 2. Release 2 (`--release 2`) is built from Model 2 Release 3
+and fills every package with the uncited provisions the deployed library search returns for the issue,
+which is what stands beside the cited provisions in a package the pipeline builds.
 
 Model 3 answers "do we have enough?" for one legal issue: given the case facts, the issue and a
 package of retrieved authorities, it decides whether an essential authority is missing, whether a
@@ -40,6 +44,11 @@ DATA = Path(__file__).resolve().parents[2] / "data"
 SOURCE = DATA / "Model 2 Training Data" / "Release 2"
 OUT = DATA / "Model 3 Training Data" / "Release 1"
 ZIP = DATA / "Model 3 Training Data" / "model3-release-1.zip"
+RELEASES = {1: (SOURCE, OUT, ZIP),
+            2: (DATA / "Model 2 Training Data" / "Release 3", DATA / "Model 3 Training Data" / "Release 2",
+                DATA / "Model 3 Training Data" / "model3-release-2.zip")}
+MAX_PACKAGE = 6
+FROM_SEARCH = "not cited; retrieved by the library search"
 SEED = 20261211
 QUERY_TOKENS, AUTHORITY_TOKENS = 256, 384
 DISTINCT_WEIGHT = 2.5    # a shared word counts toward an anchor only if this rare among laws and facts
@@ -262,6 +271,10 @@ def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes
     spans = fact_sentences(facts)
     positives = [p for p in pairs if p["applicability_grade"] > 0]
     negatives = [p for p in pairs if p["applicability_grade"] == 0]
+    # Where the source release records the library search's own uncited results, they are the filler.
+    from_search = [p for p in negatives if p.get("annotation_reason") == FROM_SEARCH]
+    if len(from_search) >= 2:
+        negatives = from_search
     if not positives or len(negatives) < 2:
         return [], Counter({"skipped: no positive or too few uncited provisions": 1})
     grade2 = [p for p in positives if p["applicability_grade"] == 2]
@@ -288,7 +301,7 @@ def build_query(query, pairs, authorities, overlap, rng, contexts=None, prefixes
         return len(words[a] & words[b]) >= NEAR_DUPLICATE * max(1, len(words[a] | words[b]))
 
     size_low = max(2, len(positives) + 1)
-    size_high = max(size_low, len(negatives))
+    size_high = max(size_low, min(len(negatives), MAX_PACKAGE))
 
     def assemble(kept, removed=(), dropped_sentence=None):
         """Kept positives plus uncited provisions, shuffled. The package size is drawn from the same
@@ -528,7 +541,7 @@ def build(output=OUT, archive=ZIP, source=SOURCE, seed=SEED):
         "schema_version": 1,
         "files": {name: {"records": sum(1 for _ in (output / name).open(encoding="utf-8")),
                          "sha256": digest(output / name)} for name in FILES},
-        "derived_from": {"release": "Model 2 Release 2",
+        "derived_from": {"release": "Model 2 " + source.name,
                          "verification_report_sha256": digest(source / "verification-report.json"),
                          "files": source_report["files"]},
         "labels": {"acts": list(ACTS), "stances": list(STANCES), "variants": list(VARIANTS),
@@ -562,10 +575,14 @@ def build(output=OUT, archive=ZIP, source=SOURCE, seed=SEED):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output", type=Path, default=OUT)
-    parser.add_argument("--zip", type=Path, default=ZIP)
+    parser.add_argument("--release", type=int, choices=sorted(RELEASES), default=1,
+                        help="2 builds from Model 2 Release 3, with the library search's uncited results as filler.")
+    parser.add_argument("--output", type=Path, help="Defaults to the release's folder.")
+    parser.add_argument("--zip", type=Path, help="Defaults to the release's ZIP.")
     args = parser.parse_args()
-    report = build(args.output, args.zip)
+    source, output, archive = RELEASES[args.release]
+    args.output, args.zip = args.output or output, args.zip or archive
+    report = build(args.output, args.zip, source)
     for split, entry in report["splits"].items():
         print(split, entry["queries"], "queries,", entry["packages"], "packages", entry["decisions"])
     print("Notes:", report["build_notes"])

@@ -2,7 +2,43 @@
 
 In the [system diagram](../../Pakistan%20Legal%20AI%20System%20Diagram.html), Model 3 asks **"Do we have enough?"** after Model 2 has ranked the retrieved authorities for an issue. It checks whether the combined evidence covers the issue and packages the supporting passages, adverse authority, citations and open questions for the agents. A gap sends the system back to search (missing authority) or to the client (missing fact). After limited retries, the conclusion is qualified or withheld.
 
-**Release 1** is the first training release. It is built from Model 2 Release 2 and keeps its splits.
+**Release 2** is the current training release. It is built from Model 2 Release 3 and fills every package with the uncited provisions the library search returns for the issue. [Release 2](#release-2-packages-that-look-like-the-pipelines) explains why. **Release 1**, built from Model 2 Release 2, is described in the sections after it; the labelling rules are the same for both.
+
+## Release 2: packages that look like the pipeline's
+
+The gate trained on Release 1 was scored on packages the pipeline itself built for held-out queries. It could not tell the packages holding every essential provision from the rest: authority-gap AUROC 0.51 on validation queries and 0.40 on test queries, where 0.5 is chance. The [pipeline guide](../pipeline.md#model-3-is-advisory-until-it-passes-a-check) has the figures and explains that the pipeline treats such a gate as advisory.
+
+Release 1's packages surround the cited provisions with keyword matches and popular provisions. A real package surrounds them with the search's best results, which are much closer to the cited ones. Release 2 changes two things.
+
+- **Filler from the search.** The uncited provisions in every package are the issue's uncited search results recorded in Model 2 Release 3, found with a search index that leaves out the issue's own case. Pilot issues, which have none, keep their original uncited provisions.
+- **At most six authorities,** the pipeline's package size.
+
+The variants, labels, fact-gap rules, splits and counts are those of Release 1: 6,396 packages from 1,589 issues (5,138 train, 656 validation, 602 test). The baselines show the retrieval shortcut is gone. Scoring a package by the citing-context ranker now gives authority-gap AUROC 0.47 on validation and 0.49 on test (0.62 and 0.56 in Release 1), and that ranker's score separates cited from uncited items at 0.35 and 0.34, below chance, because the filler is what it ranks highest.
+
+Release 2 still builds its complete packages by starting from everything the court cited. Real packages seldom hold all of it. The check on pipeline packages, not the release's own test split, decides whether a retrained gate is relied on.
+
+**Train on it.** Upload **Model 3 Training Data → model3-release-2.zip** to **My Drive → Pakistan Legal AI → Model 3 → Data** and run the [notebook](../../models/model_3/Model%203%20-%20Evidence%20Sufficiency%20Gate.ipynb) on a T4 runtime. Its run ID is `bert-release2`. It starts from the newest trained Model 2 on Drive: the `bert-release3` run if present, else `bert-release2`. Train Model 2 on its Release 3 first if you can. Then copy the run's `Inference` folder to `models/model_3/Training Checkpoints/bert-release2/Inference`, set `LEGAL_AI_MODEL3` to it, and run the three commands in the pipeline guide to check it on pipeline packages.
+
+**Rebuild it.** `python -m tools.model3_data.build --release 2` writes **Release 2** and `model3-release-2.zip`. Without `--release 2` the builder reproduces Release 1 byte for byte.
+
+## How Release 1's model measured up
+
+Scored with `python -m legal_ai.evaluate_gate` on Release 1's court-citation packages:
+
+| | Validation (645 packages) | Test (584 packages) |
+|---|---:|---:|
+| Authority-gap AUROC | 0.683 | 0.650 |
+| Fact-gap AUROC | 0.623 | 0.670 |
+| Include AUROC (per authority) | 0.750 | 0.745 |
+| Decision accuracy at the exported thresholds (0.08, 0.03) | 0.315 | 0.295 |
+| Sufficient packages let through at the exported thresholds | 8.9% | 7.5% |
+| Decision accuracy at the recalibrated thresholds (0.62, 0.17) | 0.546 | 0.507 |
+| Sufficient packages let through at the recalibrated thresholds | 54.5% | 44.7% |
+| Packages with a gap let through at the recalibrated thresholds | 32.1% | 30.6% |
+
+The model beats the baselines below by a little on the authority gap and include, and is weak on the fact gap. Its mean authority-gap score cannot tell a missing essential provision (0.66) from a missing background one (0.64).
+
+**Thresholds.** The first export chose each gap's threshold for that gap's best F1. For a hard-to-detect gap the best F1 comes from flagging nearly everything, so the gate almost never said *sufficient*. The notebook now chooses the two gap thresholds together for the best macro-F1 over the four decisions, and sets the facts-not-established flag at the lowest threshold where it is right at least half the time. `python -m legal_ai.evaluate_gate calibrate predictions-validation.json --write` applies the same rule to an existing bundle and keeps the exported thresholds beside the new ones.
 
 ## Release 1 at a glance
 
@@ -76,12 +112,12 @@ The citing-context ranker is Model 2's strongest baseline. It indexes each provi
 
 ## Train the gate in Colab
 
-Upload **Model 3 Training Data → model3-release-1.zip** to **My Drive → Pakistan Legal AI → Model 3 → Data**. Then open the [notebook](../../models/model_3/Model%203%20-%20Evidence%20Sufficiency%20Gate.ipynb) in Colab with a T4 runtime and run all cells.
+Upload the release ZIP (**model3-release-2.zip**; the first run used `model3-release-1.zip`) to **My Drive → Pakistan Legal AI → Model 3 → Data**. Then open the [notebook](../../models/model_3/Model%203%20-%20Evidence%20Sufficiency%20Gate.ipynb) in Colab with a T4 runtime and run all cells.
 
-- **Model 2 start.** If the trained Model 2 export exists at **Model 2 → Training Checkpoints → bert-release2 → Inference**, both encoders and the cross-attention blocks start from it. Otherwise they start from BERT. The choice is written to `initialization.json` in the run folder and never changes on resume.
+- **Model 2 start.** If a trained Model 2 export exists at **Model 2 → Training Checkpoints → bert-release3 → Inference** (or `bert-release2`), both encoders and the cross-attention blocks start from it. Otherwise they start from BERT. The choice is written to `initialization.json` in the run folder and never changes on resume.
 - **Architecture.** Each authority is fused with the facts and issue through Model 2's two bidirectional cross-attention blocks. A two-layer set transformer then lets the authorities and a package token attend to each other. The heads are authority gap, fact gap, missing Acts, and per-authority include, factual support and stance.
-- **Defaults.** Eight epochs of 1,282 steps. Each step trains one package. Each epoch visits every training issue once and cycles through its variants. The top four layers of each encoder are fine-tuned, checkpoints are saved every 500 steps and at each epoch end, and the run ID is `bert-release1`.
-- **Selection and calibration.** Validation picks the epoch by the mean authority-gap and fact-gap AUROC on court-citation packages. It then calibrates the decision thresholds, which are exported with the model.
+- **Defaults.** Eight epochs of 1,282 steps. Each step trains one package. Each epoch visits every training issue once and cycles through its variants. The top four layers of each encoder are fine-tuned, checkpoints are saved every 500 steps and at each epoch end, and the run ID is `bert-release2` (`bert-release1` for the first run).
+- **Selection and calibration.** Validation picks the epoch by the mean authority-gap and fact-gap AUROC on court-citation packages. It then calibrates the decision thresholds as described [above](#how-release-1s-model-measured-up), and they are exported with the model.
 - **Outputs.** The run folder receives `validation-history.json`, `validation-metrics.json`, `test-metrics.json` and the `Inference` bundle. The notebook prints test results beside the baselines, broken down by variant, and a gate decision for a test issue.
 
 `assess(model, tokenizer, facts, issue, evidence, thresholds, retries_used)` is the gate for one issue. `evidence` is Model 2's ranked authorities, given as authority records or `(id, text)` pairs. It returns:
@@ -98,11 +134,13 @@ The local CPU smoke run uses a reduced model on real packages from both label so
 | File | Contents |
 |---|---|
 | `packages.jsonl` | One package: facts (after any ablation), issue, items with their labels, package labels, variant, label source and what was removed. |
-| `authorities.jsonl` | The 1,493 authorities used, with their Act (`act`) and Model 2 source metadata. |
+| `authorities.jsonl` | The 1,486 authorities used, with their Act (`act`) and Model 2 source metadata. |
 | `queries.jsonl` | The originating Model 2 issues, with judgment provenance and unablated facts. |
 | `verification-report.json` | SHA-256 digests and record counts, the Model 2 files it was derived from, label definitions, split statistics, token maxima and build notes. |
 | `baselines.json` | The baseline scores above. |
 
 ## Rebuild Release 1
+
+Release 2's files have the same layout; its `authorities.jsonl` holds 928 authorities.
 
 With Model 2 Release 2 in place, run `python -m tools.model3_data.build` from the repository root. It writes **data → Model 3 Training Data → Release 1** and `model3-release-1.zip`. The build checks every package's labels against what was removed, split isolation, and token limits under the BERT uncased vocabulary (facts and issue ≤ 256, authority ≤ 384). The same inputs reproduce byte-identical files.

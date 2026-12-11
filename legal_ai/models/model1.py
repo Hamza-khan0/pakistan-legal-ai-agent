@@ -50,13 +50,17 @@ class PLIN(nn.Module):
         self.pool = nn.ModuleList([nn.Linear(d, 1), nn.Linear(d, 1)])
         self.outputs = nn.ModuleDict({h: nn.Linear(2 * d, len(catalog[h])) for h in HEADS})
 
-    def forward(self, fact_tokens, context_tokens):
+    def pooled(self, fact_tokens, context_tokens):
+        """The fused facts-and-context vector the four heads read."""
         f = self.facts(**fact_tokens).last_hidden_state
         c = self.context(**context_tokens).last_hidden_state
         fm, cm = fact_tokens["attention_mask"], context_tokens["attention_mask"]
         for fc, cf in self.blocks:
             f, c = fc(f, c, cm), cf(c, f, fm)
-        both = torch.cat([attention_pool(x, mask, scorer) for x, mask, scorer in zip((f, c), (fm, cm), self.pool)], dim=-1)
+        return torch.cat([attention_pool(x, mask, scorer) for x, mask, scorer in zip((f, c), (fm, cm), self.pool)], dim=-1)
+
+    def forward(self, fact_tokens, context_tokens):
+        both = self.pooled(fact_tokens, context_tokens)
         return {h: layer(both) for h, layer in self.outputs.items()}
 
 
@@ -127,6 +131,9 @@ class IssueFinder:
         meta = read_bundle(folder)
         require(meta["limits"] == [FACTS_LIMIT, CONTEXT_LIMIT], "Model 1 bundle has different input limits.")
         self.catalog = meta["catalog"]
+        # Per-head decision thresholds, present once the heads have been calibrated on validation data.
+        self.thresholds = {h: float(meta.get("thresholds", {}).get(h, 0.5)) for h in HEADS}
+        self.calibrated = "thresholds" in meta
         self.device = run_on or device()
         self.model = build(BertConfig.from_dict(meta["encoder"]), self.catalog, meta["with_pooler"])
         self.model.load_state_dict(load_file(str(folder / "model.safetensors"), device="cpu"), strict=True)
