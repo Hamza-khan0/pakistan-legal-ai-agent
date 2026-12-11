@@ -1,0 +1,81 @@
+{
+  "records": 1485,
+  "families": 550,
+  "counts": {
+    "train / organic": 456,
+    "train / synthetic": 938,
+    "validation / organic": 46,
+    "test / organic": 45
+  },
+  "source_courts": {
+    "Supreme Court of Pakistan": 292,
+    "Sindh High Court": 82,
+    "Lahore High Court": 173
+  },
+  "variants": {
+    "organic": 547,
+    "hypothetical_relief_goal": 456,
+    "hypothetical_records_only": 456,
+    "statutory_hypothetical": 6,
+    "changed_facts": 12,
+    "cross_domain_fact_pair": 8
+  },
+  "records_with_positive_targets": {
+    "train": {
+      "domains": 1394,
+      "implicit_issues": 1394,
+      "possible_remedies": 1029,
+      "missing_facts": 1394
+    },
+    "validation": {
+      "domains": 46,
+      "implicit_issues": 46,
+      "possible_remedies": 14,
+      "missing_facts": 46
+    },
+    "test": {
+      "domains": 45,
+      "implicit_issues": 45,
+      "possible_remedies": 17,
+      "missing_facts": 45
+    }
+  },
+  "records_with_negative_targets": {
+    "train": {
+      "domains": 1368,
+      "implicit_issues": 1384,
+      "possible_remedies": 638,
+      "missing_facts": 140
+    },
+    "validation": {
+      "domains": 46,
+      "implicit_issues": 46,
+      "possible_remedies": 14,
+      "missing_facts": 1
+    },
+    "test": {
+      "domains": 45,
+      "implicit_issues": 45,
+      "possible_remedies": 17,
+      "missing_facts": 1
+    }
+  },
+  "max_fact_context_tokens": {
+    "google-bert/bert-base-uncased": [
+      135,
+      47
+    ],
+    "distilbert/distilbert-base-uncased": [
+      135,
+      47
+    ]
+  },
+  "catalog_sizes": {
+    "domains": 13,
+    "implicit_issues": 29,
+    "possible_remedies": 19,
+    "missing_facts": 37
+  },
+  "unknown_objectives": 518,
+  "sha256": "0185efa4c429876984a877c051bca20d75afdf89bfdcc699e722ce952e2afab7"
+}
