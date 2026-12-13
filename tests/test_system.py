@@ -323,8 +323,175 @@ def test_the_graph_has_every_stage_and_return_path(pipeline):
     drawing = system.graph.get_graph().draw_mermaid()
     for edge in ("plan_research --> opposing_specialist", "opposing_specialist --> reconcile",
                  "reconcile -.-> targeted_research", "targeted_research -.-> research_specialist",
-                 "verify -.-> return_to_evidence", "return_to_evidence --> draft", "verify -.-> draft", "verify -.-> report"):
+                 "verify -.-> return_to_evidence", "return_to_evidence --> draft", "verify -.-> draft", "verify -.-> report",
+                 "__start__ -.-> follow_up", "follow_up -.-> case_record", "follow_up -.-> draft",
+                 "reconcile -.-> ask_client", "ask_client -.-> case_record", "ask_client -.-> draft"):
         assert edge in drawing
+
+
+# ---------------------------------------------------------------- a case as a conversation
+def follow(kind, **fields):
+    blank = {"kind": kind, "fact": "", "question": "", "hypothesis": "", "document": "", "instruction": "",
+             "feedback_kind": "other", "target": "", "note": "", "reply": f"Understood as {kind}."}
+    return lambda context, task: {**blank, **fields}
+
+
+def types(stream):
+    return [(e["type"], e.get("stage")) for e in stream]
+
+
+def thread_of(stream):
+    listed = list(stream)
+    return listed[0]["thread_id"], listed
+
+
+def test_a_case_emits_events_an_interface_can_render(pipeline):
+    system, _ = system_with(pipeline)
+    thread, listed = thread_of(system.start(text=STATEMENT))
+    kinds = [e["type"] for e in listed]
+    assert kinds[0] == "run_started" and kinds[-2:] == ["report", "run_finished"] and listed[-1]["status"] == "done"
+    assert all(e["thread_id"] == thread for e in listed)
+    started = [e["stage"] for e in listed if e["type"] == "stage_started"]
+    finished = {e["stage"]: e for e in listed if e["type"] == "stage_finished"}
+    assert started[:4] == ["read_inputs", "case_record", "find_evidence", "plan_research"] and set(started) == set(finished)
+    assert finished["case_record"]["summary"] == {"facts": 3, "documented": 0, "alleged": 1, "disputed": 1, "missing": 1,
+                                                  "unverified_quotations": 1}
+    assert finished["opposing_specialist"]["label"] == "Opposing counsel at work"
+    assert finished["opposing_specialist"]["summary"] == {"findings": 1, "gaps": 1}
+    assert finished["verify"]["summary"] == {"attempt": 1, "passed": 2, "qualified": 0, "failed": 0}
+    assert finished["report"]["summary"] == {"status": "released", "withheld": 0}
+    json.dumps(listed)                                        # events are plain JSON
+    assert system.snapshot(thread)["status"] == "done" and system.snapshot("no-such-case")["status"] == "new"
+
+
+def test_a_case_pauses_for_the_client_and_reruns_with_the_answer(pipeline):
+    seen = []
+
+    def record(context, task):
+        seen.append(context)
+        return record_answer(context, task)
+
+    system, llm = system_with(pipeline, case=record)
+    thread, listed = thread_of(system.start(text=STATEMENT, ask=True))
+    assert listed[-1]["status"] == "waiting" and "drafting" not in llm.calls
+    (question,) = [e for e in listed if e["type"] == "question"]
+    assert question["questions"] == ["When did you learn of the sale deed?", "Date the client learned of the sale deed."]
+    assert system.snapshot(thread)["questions"] == question["questions"]
+    with pytest.raises(ValueError, match="no finished report"):
+        system.message(thread, "anything")
+
+    after = list(system.answer(thread, ["Last month.", "On 4 May 2024, from the patwari."]))
+    assert after[-1]["status"] == "done" and not [e for e in after if e["type"] == "question"]     # asked only once
+    assert "=== client's answers, page 1 ===" in seen[1] and "On 4 May 2024, from the patwari." in seen[1]
+    assert llm.calls.count("case") == 2 and llm.calls.count("drafting") == 1
+    with pytest.raises(ValueError, match="not waiting"):
+        system.answer(thread, "again")
+
+
+def test_an_empty_answer_continues_without_the_facts(pipeline):
+    system, llm = system_with(pipeline)
+    thread, _ = thread_of(system.start(text=STATEMENT, ask=True))
+    after = list(system.answer(thread, "  "))
+    assert after[-1]["status"] == "done" and llm.calls.count("case") == 1
+    assert system.snapshot(thread)["result"]["memo"]["status"] == "released"
+
+
+def test_run_answers_the_questions_through_a_callback(pipeline):
+    system, llm = system_with(pipeline)
+    asked = []
+    result = system.run(text=STATEMENT, clarify=lambda questions: asked.append(questions) or "In May 2024.")
+    assert len(asked) == 1 and result["memo"]["status"] == "released" and llm.calls.count("case") == 2
+
+
+@pytest.mark.parametrize("answer, reran, again", [
+    (follow("new_fact", fact="The neighbour knew of the dispute before buying."), ["case", "plan", "manager", "drafting", "verification"], "case"),
+    (follow("new_question", question="Is the suit in time?", hypothesis="The suit is within limitation."), ["manager", "drafting", "verification"], "analysis"),
+    (follow("redraft", document="legal notice", instruction="Address it to the buyer."), ["drafting", "verification"], "drafting"),
+])
+def test_a_follow_up_reruns_only_what_it_needs(pipeline, answer, reran, again):
+    system, llm = system_with(pipeline, **{"follow-up": answer})
+    thread, _ = thread_of(system.start(text=STATEMENT))
+    before = len(llm.calls)
+    after = list(system.message(thread, "A follow-up from the lawyer."))
+    calls = llm.calls[before:]
+    assert calls[0] == "follow-up" and [c for c in calls if c in reran] == reran and again in calls
+    assert ("case" in calls) == ("case" in reran) and ("analysis" in calls) == (again != "drafting")
+    assert [e["type"] for e in after if e["type"] in ("reply", "report")] == ["reply", "report"]
+    assert after[-1]["status"] == "done"
+    result = system.snapshot(thread)["result"]
+    assert result["verification"]["attempts"] == [{"attempt": 1, "passed": 2, "qualified": 0, "failed": 0}]   # counted afresh
+
+
+def test_follow_ups_carry_their_content_into_the_case(pipeline):
+    tasks = []
+    drafting = lambda context, task: tasks.append(task) or draft_answer()(context, task)
+    system, _ = system_with(pipeline, drafting=drafting,
+                            **{"follow-up": follow("redraft", document="legal notice", instruction="Address it to the buyer.")})
+    thread, _ = thread_of(system.start(text=STATEMENT))
+    list(system.message(thread, "Make it a legal notice to the buyer."))
+    assert "Write a legal notice" in tasks[1] and "Address it to the buyer." in tasks[1] and "Last draft:" in tasks[1]
+    assert system.snapshot(thread)["result"]["document"] == "legal notice"
+
+    system, _ = system_with(pipeline, **{"follow-up": follow("new_question", question="Is the suit in time?",
+                                                             hypothesis="The suit is within limitation.")})
+    thread, _ = thread_of(system.start(text=STATEMENT))
+    list(system.message(thread, "Also look at limitation."))
+    assert [i["origin"] for i in system.snapshot(thread)["result"]["evidence"]["issues"]] == ["manager's research plan", "lawyer's follow-up"]
+    after = list(system.message(thread, "Also look at limitation."))                 # the same question again
+    assert [e["text"] for e in after if e["type"] == "reply"] == ["That question is already part of this case's research."]
+    assert not [e for e in after if e["type"] == "report"]
+
+
+def test_a_correction_in_chat_is_recorded_as_feedback(pipeline, tmp_path):
+    system, llm = system_with(pipeline, **{"follow-up": follow("feedback", feedback_kind="citation_error", target="P1",
+                                                               note="The section does not say this.")})
+    system.feedback_path = tmp_path / "feedback.jsonl"
+    thread, _ = thread_of(system.start(text=STATEMENT))
+    before = len(llm.calls)
+    after = list(system.message(thread, "P1 misstates the section."))
+    assert llm.calls[before:] == ["follow-up"] and [e["type"] for e in after] == [
+        "run_started", "stage_started", "stage_finished", "reply", "run_finished"]
+    (entry,) = review.read_feedback(system.feedback_path)
+    assert entry["kind"] == "citation_error" and entry["target"] == "P1" and entry["report_id"] == system.snapshot(thread)["result"]["id"]
+
+
+def test_a_failed_step_can_be_retried_from_where_it_stopped(pipeline):
+    failures = [LLMError("The drafting agent step failed: rate limited")]
+
+    def drafting(context, task):
+        if failures:
+            raise failures.pop()
+        return draft_answer()(context, task)
+
+    system, llm = system_with(pipeline, drafting=drafting)
+    thread, listed = thread_of(system.start(text=STATEMENT))
+    assert listed[-2]["type"] == "failed" and "rate limited" in listed[-2]["message"] and listed[-1]["status"] == "failed"
+    assert system.snapshot(thread)["status"] == "stopped" and system.snapshot(thread)["next"] == ["draft"]
+    before = len(llm.calls)
+    after = list(system.retry(thread))
+    assert after[-1]["status"] == "done" and llm.calls[before:] == ["drafting", "verification"]      # nothing earlier reran
+
+
+def test_saved_cases_survive_a_restart(pipeline, tmp_path):
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        if int(version("langgraph-checkpoint-sqlite").split(".")[0]) < 3:
+            pytest.skip("this Python has an old SQLite checkpointer; use the project's .venv")
+    except PackageNotFoundError:
+        pytest.skip("langgraph-checkpoint-sqlite is not installed")
+    from legal_ai.system import saver
+    script = {"case": record_answer, "plan": plan_answer, "manager": positions_answer(), "drafting": draft_answer(),
+              "verification": verdicts_answer(), **{role: findings_answer for role in agents.ROLES}}
+    first = LegalSystem(pipeline, ScriptedModels(**script), checkpointer=saver(tmp_path / "runs.sqlite"))
+    thread, _ = thread_of(first.start(text=STATEMENT, ask=True))
+    first.checkpointer.conn.close()
+
+    second = LegalSystem(pipeline, ScriptedModels(**script), checkpointer=saver(tmp_path / "runs.sqlite"))
+    (case,) = second.cases()
+    assert case["thread_id"] == thread and case["status"] == "waiting" and case["summary"].startswith("The client alleges")
+    assert list(second.answer(thread, ""))[-1]["status"] == "done"
+    assert second.snapshot(thread)["result"]["memo"]["status"] == "released"
+    second.checkpointer.conn.close()
 
 
 # ---------------------------------------------------------------- the models named in .env

@@ -64,10 +64,10 @@
 <body>
 <main>
   <h1>Pakistan Legal AI: architecture and status</h1>
-  <p class="sub">What each module does, how it does it, what is built, and what remains. Status as of 11 December 2026, branch <code>evidence-pipeline</code>.</p>
+  <p class="sub">What each module does, how it does it, what is built, and what remains. Status as of 14 December 2026, branch <code>evidence-pipeline</code>.</p>
 
   <div class="summary">
-    <div class="tile"><b>Every stage has working code</b><span>The five runtime stages are connected in one LangGraph graph and pass 46 automated tests.</span></div>
+    <div class="tile"><b>Every stage has working code</b><span>The five runtime stages are connected in one LangGraph graph and pass 57 automated tests.</span></div>
     <div class="tile"><b>No real case has run end to end</b><span>The agent stages have only run with scripted stand-ins for the language model. The API key in <code>.env</code> is still blank.</span></div>
     <div class="tile"><b>Evidence quality is the weak link</b><span>Model 2 adds little and Model 3 is at chance on real packages. Both wait on retraining.</span></div>
     <div class="tile"><b>The library is small</b><span>2,877 provisions from 12 Acts. No judgments, no meaning-based search, no relationship graph.</span></div>
@@ -131,8 +131,8 @@
         <text x="760" y="246" text-anchor="middle" class="looptext">reasoning or drafting error</text>
         <path class="loop" d="M645,120 C645,84 470,84 470,118"/>
         <text x="560" y="84" text-anchor="middle" class="looptext">manager asks for targeted research (once)</text>
-        <path class="loop" d="M300,190 C300,292 90,292 90,192"/>
-        <text x="196" y="284" text-anchor="middle" class="looptext">missing fact: ask the client</text>
+        <path class="loop" d="M610,190 C610,300 110,300 110,192"/>
+        <text x="250" y="296" text-anchor="middle" class="looptext">missing fact: ask the lawyer, rerun with the answer</text>
         <path class="loop" d="M1035,120 C1035,40 700,40 502,40"/>
         <text x="810" y="28" text-anchor="middle" class="looptext">lawyer feedback, for later evaluation and training (stored, not yet used)</text>
       </g>
@@ -311,7 +311,12 @@
           <td>Runs the stages in order and owns every loop and limit.</td>
           <td>A LangGraph state graph: one node per step, parallel specialist nodes, conditional edges for the return paths.</td>
           <td>Compiles and runs end to end in tests and in a rehearsal with the three real models (about 2.5 minutes on CPU).</td>
-          <td>Saving and resuming runs (a checkpointer can be passed in, none is set up). Pausing for a lawyer mid-case.</td></tr>
+          <td>Nothing structural.</td></tr>
+        <tr><td>Conversation layer <span class="badge part">Built, unproven</span></td>
+          <td>Lets an interface run a case as a chat: start, answer the system's questions, send follow-ups, retry a failed step.</td>
+          <td>Four calls on <code>LegalSystem</code> that stream typed events (<code>events.py</code>). The graph pauses at <code>ask_client</code> for missing facts. A <code>follow_up</code> node classifies a later message as a new fact, a new question, a redraft or a correction and reruns only what that needs. State is saved to SQLite after every node.</td>
+          <td>Every path tested with scripted models, including a case surviving a restart while waiting for an answer.</td>
+          <td>Real-model run of the follow-up classifier. An HTTP layer and the chat interface itself.</td></tr>
         <tr><td>Model configuration <span class="badge part">Built, unproven</span></td>
           <td>Chooses the language model for each agent and holds the key.</td>
           <td><code>.env</code> at the top of the repository, read at start-up. Models are named <code>provider:model</code> and opened through LangChain, one line per agent if wanted.</td>
@@ -319,7 +324,7 @@
           <td>Paste the API key. First real run.</td></tr>
         <tr><td>Tests <span class="badge done">Built and measured</span></td>
           <td>Guard every stage and loop against regressions.</td>
-          <td>46 tests with tiny models, the real tokenizer and library, the real graph and chains, and scripted language models.</td>
+          <td>57 tests with tiny models, the real tokenizer and library, the real graph and chains, and scripted language models.</td>
           <td>All pass.</td>
           <td>Tests against a real language model on a fixed set of cases.</td></tr>
         <tr><td>System evaluation <span class="badge todo">Not started</span></td>
@@ -334,9 +339,9 @@
           <td>All of it.</td></tr>
         <tr><td>User interface <span class="badge todo">Not started</span></td>
           <td>Lets a lawyer run a case and review the report without a terminal.</td>
-          <td>A web or desktop front end over <code>LegalSystem.run</code> and the feedback recorder.</td>
-          <td>Command line only.</td>
-          <td>All of it.</td></tr>
+          <td>A chat-style web front end that renders the conversation layer's events, served by a small HTTP layer.</td>
+          <td>The backend it needs (events, pausing, follow-ups, saved runs). Command line only for now.</td>
+          <td>The HTTP layer and the chat screens.</td></tr>
       </tbody>
     </table>
   </section>
@@ -350,7 +355,8 @@
     <li><b>Widen the library.</b> Add the missing Acts, turn on meaning-based search, then make judgments searchable.</li>
     <li><b>Build the system benchmark</b> and compare against retrieval baselines.</li>
     <li><b>Use the lawyer feedback</b> for evaluation and retraining.</li>
-    <li><b>Build the legal-relationship graph</b> and a user interface.</li>
+    <li><b>Build the chat interface</b> on the conversation layer: a small HTTP layer, then the screens.</li>
+    <li><b>Build the legal-relationship graph.</b></li>
   </ol>
 
   <footer>Source guides: <code>docs/system.md</code> (stages 1 and 3 to 5), <code>docs/pipeline.md</code> (stage 2 and model measurements), <code>docs/data/</code> (datasets). No lawyer has reviewed any model, label, prompt or output of this system.</footer>

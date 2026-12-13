@@ -40,3 +40,7 @@ EMBEDDING_MODEL = os.environ.get("LEGAL_AI_EMBEDDING", "Qwen/Qwen3-Embedding-0.6
 
 # Lawyers' corrections to the system's reports (python -m legal_ai.review). Holds case details, so it stays out of Git.
 FEEDBACK = _path("LEGAL_AI_FEEDBACK", DATA / "Lawyer Feedback" / "feedback.jsonl")
+
+# Saved case runs (python -m legal_ai.system and the interface): the graph's state after every step, so a
+# case survives a restart and can pause for the lawyer. Holds case details, so it stays out of Git.
+RUNS = _path("LEGAL_AI_RUNS", DATA / "Case Runs" / "runs.sqlite")

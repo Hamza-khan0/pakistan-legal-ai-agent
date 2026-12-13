@@ -25,8 +25,13 @@ graph TD;
     research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist --> reconcile
     reconcile -. authority missing .-> targeted_research
     targeted_research -. new evidence .-> research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist
-    targeted_research -. nothing new .-> draft
-    reconcile -.-> draft
+    targeted_research -. nothing new .-> ask_client
+    reconcile -.-> ask_client
+    ask_client -. the lawyer answered .-> case_record
+    ask_client -.-> draft
+    follow_up -. new fact .-> case_record
+    follow_up -. new question .-> research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist
+    follow_up -. redraft .-> draft
     draft --> verify
     verify -. evidence gap .-> return_to_evidence --> draft
     verify -. reasoning or drafting error .-> draft
@@ -83,7 +88,41 @@ system = LegalSystem.load()
 result = system.run(files=["plaint.pdf"], objective="Set the sale aside")
 ```
 
-`LegalSystem(pipeline, models, research_rounds=1, verify_retries=2, planned_issues=3)` sets the loop limits. Pass `checkpointer=` (any LangGraph checkpointer) to save the state after every node, and `system.graph` is the compiled graph for streaming or tracing with LangSmith.
+`LegalSystem(pipeline, models, research_rounds=1, verify_retries=2, planned_issues=3)` sets the loop limits. `LegalSystem.load()` saves runs to disk; pass `saved=False` to keep them in memory only. `system.graph` is the compiled graph, for tracing with LangSmith.
+
+## A case as a conversation
+
+A chat interface, or any other, talks to the system through four calls on `LegalSystem`. Each returns a stream of events, and [`events.py`](../legal_ai/events.py) is the whole contract: an interface renders events and never reaches into the graph.
+
+| Call | When | What happens in the graph |
+|---|---|---|
+| `start(text=..., files=..., ask=True)` | The lawyer's first message | Runs from the start. With `ask=True` it pauses once at `ask_client` if facts are missing |
+| `answer(thread_id, answers)` | The lawyer answers the questions | The answer becomes a new input page and the case reruns from the case record. An empty answer continues without the facts |
+| `message(thread_id, text)` | Any later message on a reported case | `follow_up` classifies it and reruns only what it needs (table below) |
+| `retry(thread_id)` | A step failed, for example on a rate limit | Runs again from the failed step; earlier steps are not repeated |
+
+`snapshot(thread_id)` says where a case stands (new, waiting, stopped or done) and `cases()` lists every saved case.
+
+| A follow-up understood as | Reruns |
+|---|---|
+| A new or corrected fact | Everything from the case record |
+| A new research question | A library search for it, then the specialists, manager, drafter and verifier |
+| A redraft ("make it a legal notice", "shorten the analysis") | The drafter and verifier |
+| A correction for the record | Nothing; it is saved as lawyer feedback |
+| Anything else | Nothing; the reply says what the system can do |
+
+The events are `run_started`, `stage_started`, `stage_finished` (with a short summary such as the number of facts or the verification tally), `question`, `report`, `reply`, `failed` and `run_finished`. All are plain JSON.
+
+**Saved runs.** The graph's state is saved after every node in `data/Case Runs/runs.sqlite` (set `LEGAL_AI_RUNS` to move it), so a case survives a restart while it waits for an answer. The file holds case details and is not committed.
+
+From the terminal, `--ask` asks the questions there, `--cases` lists saved cases, and `--case <id> --message "..."` sends a follow-up.
+
+### Adding a feature without getting lost
+
+1. **Logic goes in its stage's file** (`intake.py`, `agents.py`, `verify.py`, `review.py`) as a plain function.
+2. **Flow goes in `system.py`**: one node that calls the function, and an edge. `python -m legal_ai.system --graph` redraws the picture.
+3. **Anything new on screen goes in `events.py`**: a new event type or a new summary field.
+4. **A test drives the real graph** with scripted models, as the existing ones do.
 
 ## Stage 1: understand the case
 
@@ -163,4 +202,4 @@ The kinds are `missed_issue`, `irrelevant_authority`, `citation_error`, `wrong_a
 python -m pytest tests/test_system.py
 ```
 
-The tests run the real LangGraph graph and the real LangChain chains. Only the model at the end of each chain is scripted, and every scripted answer is checked against that agent's JSON schema. They cover page numbering and OCR, the quotation check on facts, each citation rule, the gate's three outcomes, a full run to a report, a misquoted citation sent back for redrafting, an evidence gap sent back to the library, the manager's targeted research, withholding after retries run out, feedback capture, the graph's edges, reading models and keys from the environment, and how a declined, truncated or unparsed answer is handled.
+The tests run the real LangGraph graph and the real LangChain chains. Only the model at the end of each chain is scripted, and every scripted answer is checked against that agent's JSON schema. They cover page numbering and OCR, the quotation check on facts, each citation rule, the gate's three outcomes, a full run to a report, a misquoted citation sent back for redrafting, an evidence gap sent back to the library, the manager's targeted research, withholding after retries run out, feedback capture, the graph's edges, the event stream, pausing for the client and rerunning with the answer, each kind of follow-up message, retrying a failed step, saved cases surviving a restart, reading models and keys from the environment, and how a declined, truncated or unparsed answer is handled.

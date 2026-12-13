@@ -117,6 +117,30 @@ def context(record, evidence=None):
     return "\n".join(parts)
 
 
+FOLLOW_UPS = ("new_fact", "new_question", "redraft", "feedback", "other")
+FOLLOW_UP = obj(
+    kind=choice(*FOLLOW_UPS),
+    fact=text("new_fact: the fact or correction, restated as the lawyer gave it. Otherwise empty."),
+    question=text("new_question: the research question in plain words. Otherwise empty."),
+    hypothesis=text("new_question: one sentence stating the claim to test. Otherwise empty."),
+    document=text("redraft: the kind of document wanted, such as 'bail application brief', or empty to keep the current kind."),
+    instruction=text("redraft: what to change in the draft. Otherwise empty."),
+    feedback_kind=choice("missed_issue", "irrelevant_authority", "citation_error", "wrong_analysis", "wrong_fact", "other"),
+    target=text("feedback: the paragraph id (P4) or authority id it concerns, if the lawyer named one. Otherwise empty."),
+    note=text("feedback: the correction in the lawyer's words. Otherwise empty."),
+    reply=text("One or two sentences to the lawyer saying what you understood and what will happen."),
+)
+
+ROUTER = """You route a lawyer's follow-up message about a case the system has already reported on. Classify it:
+- new_fact: the lawyer supplies or corrects a fact about the case. The case record will be rebuilt and the case rerun.
+- new_question: the lawyer asks the system to research a further legal issue.
+- redraft: the lawyer wants the same analysis written differently or as a different document.
+- feedback: the lawyer reports an error in the report (a wrong citation, an irrelevant authority, a missed issue, \
+wrong analysis) for the record, without asking for new work.
+- other: anything else, including questions the report already answers. Say in the reply what the system can do.
+Do not answer legal questions yourself in the reply."""
+
+
 def team(models):
     """Every agent of this stage as a LangChain chain, by name. The manager's two jobs share its model."""
     return {
@@ -124,6 +148,7 @@ def team(models):
         **{role: agent(models, role, f"{role} specialist", RULES, FINDINGS) for role in ROLES},
         "manager": agent(models, "manager", "manager", RULES, POSITIONS),
         "drafter": agent(models, "drafter", "drafting agent", RULES, DRAFT),
+        "router": agent(models, "manager", "follow-up router", ROUTER, FOLLOW_UP),
     }
 
 
@@ -186,7 +211,13 @@ def render_positions(reconciled):
     return "\n".join(lines)
 
 
-def draft(team, record, evidence, reconciled, document="research memo", corrections=None, previous=None):
+def route(team, record, memo, message):
+    """What a follow-up message asks for."""
+    paragraphs = "\n".join(f"{p['id']}: {p['text']}" for s in memo["sections"] for p in s["paragraphs"])
+    return ask(team["router"], context(record) + "\n\nREPORT PARAGRAPHS\n" + paragraphs, "The lawyer writes:\n" + message)
+
+
+def draft(team, record, evidence, reconciled, document="research memo", corrections=None, previous=None, instruction=None):
     """The requested document as cited paragraphs. `corrections` are the verifier's notes on `previous`."""
     task = (f"You are the drafting agent. Write a {document} for the instructing lawyer from the manager's "
             "reconciled positions:\n" + render_positions(reconciled) +
@@ -199,6 +230,9 @@ def draft(team, record, evidence, reconciled, document="research memo", correcti
             "- caveat: a limit on the advice, such as a missing fact or missing authority. No citation needed.\n"
             "State plainly when a conclusion is conditional on an alleged, disputed or missing fact. Where the "
             "package has no authority for a point, write a caveat saying so; do not supply the law yourself.")
+    if instruction:
+        task += ("\n\nThe instructing lawyer asked for this change to the last draft. Follow it, within the rules "
+                 "above:\n" + instruction + ("\n\nLast draft:\n" + render_draft(previous) if previous and not corrections else ""))
     if corrections:
         task += ("\n\nVerification returned your previous draft with these problems. Fix each one: correct the "
                  "quotation or reasoning, replace the point with a caveat, or drop it. Keep the paragraphs that "
