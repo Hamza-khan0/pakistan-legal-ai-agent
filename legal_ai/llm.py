@@ -1,25 +1,38 @@
-"""The language model behind the case record, the specialist agents and the verifier.
+"""The language models behind the agents. Which model each agent uses is set in .env.
 
-Every stage after the evidence pipeline asks the model for one JSON object that follows a schema.
-`ClaudeLLM` sends those requests to Claude through the Anthropic SDK. Anything with the same
-`complete` method can stand in for it; the tests use a scripted one.
+    LEGAL_AI_LLM=anthropic:claude-opus-5-5          every agent, unless it has its own line
+    LEGAL_AI_LLM_VERIFIER=openai:gpt-5.1            one agent's own model (see ROLES for the names)
+    LEGAL_AI_LLM_EFFORT=high                        reasoning effort, where the provider has the setting
+    ANTHROPIC_API_KEY=...                           the provider's key, under the provider's usual name
 
-Credentials come from the environment: `ant auth login`, or `ANTHROPIC_API_KEY`. No key is read
-from, or written to, this repository.
+Models are opened through LangChain's `init_chat_model`, so a model is named `provider:model` and
+any provider with a LangChain package can be used. Each agent is a LangChain chain: a prompt, then a
+model that must answer with one JSON object following the agent's schema.
+
+`Models` is the only class here that talks to a provider. The tests replace it with a scripted one.
 """
-import json
 import os
+import re
+import threading
 
-MODEL = os.environ.get("LEGAL_AI_LLM", "claude-opus-5-5")
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
+from langchain_core.messages import SystemMessage
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
 
+from . import config        # loads .env
 
-NO_CREDENTIALS = ("No Anthropic sign-in was found. Run `ant auth login`, or set ANTHROPIC_API_KEY, and try again. "
-                  "Nothing in this repository stores a key.")
+ROLES = ("record", "manager", "research", "analysis", "strategy", "opposing", "procedure", "drafter", "verifier")
+KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "google_genai": "GOOGLE_API_KEY",
+        "groq": "GROQ_API_KEY", "mistralai": "MISTRAL_API_KEY"}
+EFFORT = {"anthropic", "openai"}        # providers whose LangChain class takes reasoning_effort
+
+# The rules and the case come first and are the same for every agent on a case, so a provider that
+# caches prompts can reuse them. The task is the only part that differs.
+PROMPT = ChatPromptTemplate.from_messages([("system", "{rules}\n\n{context}"), ("human", "{task}")])
 
 
 class LLMError(RuntimeError):
-    """The model could not be reached, declined, or returned something unusable."""
+    """A model is not configured, could not be reached, declined, or returned something unusable."""
 
 
 def obj(**properties):
@@ -39,75 +52,96 @@ def choice(*values):
     return {"type": "string", "enum": list(values)}
 
 
-class ClaudeLLM:
-    """Claude through the Messages API, with structured JSON output.
+class Models:
+    """The chat model for each role, as named in the environment (which .env fills in)."""
 
-    `fallbacks` asks the API to rerun a request on another Claude model when the first declines it
-    for safety reasons, so one declined step does not stop a whole case. The shared context of a case
-    (its record and evidence) is marked for prompt caching, because every agent reads the same text.
-    """
-
-    def __init__(self, model=MODEL, effort="high", client=None, fallbacks=True, max_tokens=32000):
-        if client is None:
-            try:
-                import anthropic
-            except ImportError:
-                raise LLMError("Install the Anthropic SDK: pip install -U anthropic") from None
-            import inspect
-            from anthropic.resources.beta.messages import Messages
-            if not hasattr(Messages, "stream") or "fallbacks" not in inspect.signature(Messages.stream).parameters:
-                raise LLMError(f"The Anthropic SDK here is {anthropic.__version__}, too old for this system. "
-                               "Install the current one: pip install -U anthropic") from None
-            client = anthropic.Anthropic()
-            if not (client.api_key or client.auth_token or getattr(client, "credentials", None)):
-                raise LLMError(NO_CREDENTIALS)
-        self.client, self.model, self.effort = client, model, effort
-        self.fallbacks, self.max_tokens = fallbacks, max_tokens
+    def __init__(self, env=None):
+        env = os.environ if env is None else env
+        default = (env.get("LEGAL_AI_LLM") or "").strip()
+        self.names = {role: (env.get(f"LEGAL_AI_LLM_{role.upper()}") or "").strip() or default for role in ROLES}
+        if not all(self.names.values()):
+            raise LLMError(f"No model is named. Add a line such as LEGAL_AI_LLM=anthropic:claude-opus-5-5 to {config.ENV_FILE} "
+                           "(copy .env.example to start).")
+        for name in sorted(set(self.names.values())):
+            provider = name.partition(":")[0] if ":" in name else None
+            if not provider:
+                raise LLMError(f"Write the model as provider:model, for example anthropic:{name}. Found {name!r}.")
+            key = KEYS.get(provider)
+            if key and not (env.get(key) or "").strip():
+                raise LLMError(f"{name} needs {key}. Add it to {config.ENV_FILE}.")
+        self.effort = (env.get("LEGAL_AI_LLM_EFFORT") or "").strip() or None
+        self.max_tokens = int(env.get("LEGAL_AI_LLM_MAX_TOKENS") or 32000)
+        self.method = (env.get("LEGAL_AI_LLM_STRUCTURED") or "json_schema").strip()
         self.usage = {"calls": 0, "input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0}
+        self._chat, self._lock = {}, threading.Lock()
 
-    def complete(self, name, system, context, task, schema, effort=None):
-        """One JSON object following `schema`. `system` holds the standing rules, `context` the case
-        material shared by every agent, and `task` what this step must produce."""
-        import anthropic
-        request = {
-            "model": self.model, "max_tokens": self.max_tokens,
-            "system": [{"type": "text", "text": system},
-                       {"type": "text", "text": context, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": task}],
-            "output_config": {"effort": effort or self.effort, "format": {"type": "json_schema", "schema": schema}},
-        }
-        messages = self.client.messages
-        if self.fallbacks:
-            messages = self.client.beta.messages
-            request.update(betas=[FALLBACK_BETA], fallbacks="default")
+    def chat(self, role):
+        """The LangChain chat model for a role. Roles that name the same model share one."""
+        name = self.names[role]
+        with self._lock:
+            if name not in self._chat:
+                from langchain.chat_models import init_chat_model
+                options = {"max_tokens": self.max_tokens}
+                if self.effort and name.partition(":")[0] in EFFORT:
+                    options["reasoning_effort"] = self.effort
+                try:
+                    self._chat[name] = init_chat_model(name, **options)
+                except ImportError as error:
+                    raise LLMError(f"{name} needs a LangChain package that is not installed: {error}") from None
+                except Exception as error:
+                    raise LLMError(f"Could not open {name}: {error}. If the provider's LangChain package is old, run from the "
+                                   "project's .venv or update the package (see docs/system.md).") from None
+            return self._chat[name]
+
+    def structured(self, role, label, schema):
+        """A runnable from prompt messages to one JSON object following `schema`."""
+        chat = self.chat(role)
+        claude = chat._llm_type == "anthropic-chat"
+        title = re.sub(r"\W+", "_", label).strip("_")
         try:
-            with messages.stream(**request) as stream:
-                message = stream.get_final_message()
-        except TypeError as error:
-            if "authentication method" not in str(error):
-                raise
-            raise LLMError(NO_CREDENTIALS) from None
-        except anthropic.AuthenticationError:
-            raise LLMError("Anthropic rejected the sign-in. Run `ant auth login` or set ANTHROPIC_API_KEY.") from None
-        except anthropic.RateLimitError:
-            raise LLMError(f"Rate limited during {name}, after the SDK's retries. Try again later.") from None
-        except anthropic.APIStatusError as error:
-            raise LLMError(f"The API returned {error.status_code} during {name}: {error.message}") from None
-        except anthropic.APIConnectionError:
-            raise LLMError(f"Could not reach the Anthropic API during {name}.") from None
-        usage = message.usage
-        self.usage["calls"] += 1
-        self.usage["input_tokens"] += usage.input_tokens or 0
-        self.usage["cached_input_tokens"] += getattr(usage, "cache_read_input_tokens", 0) or 0
-        self.usage["output_tokens"] += usage.output_tokens or 0
-        if message.stop_reason == "refusal":
-            raise LLMError(f"The model declined the {name} step.")
-        if message.stop_reason == "max_tokens":
-            raise LLMError(f"The {name} step ran out of output room ({self.max_tokens} tokens).")
-        reply = next((block.text for block in message.content if block.type == "text"), None)
-        if reply is None:
-            raise LLMError(f"The {name} step returned no text.")
-        try:
-            return json.loads(reply)
-        except json.JSONDecodeError:
-            raise LLMError(f"The {name} step did not return JSON.") from None
+            model = chat.with_structured_output({"title": title, **schema}, method=self.method, include_raw=True)
+        except Exception as error:
+            raise LLMError(f"{self.names[role]} cannot return {self.method} output for the {label}: {error}. "
+                           "Set LEGAL_AI_LLM_STRUCTURED=function_calling in .env, or use another model.") from None
+
+        def run(prompt, config):
+            messages = prompt.to_messages()
+            if claude:      # mark the shared rules and case for Anthropic's prompt cache
+                messages[0] = SystemMessage(content=[{"type": "text", "text": messages[0].content,
+                                                      "cache_control": {"type": "ephemeral"}}])
+            try:
+                reply = model.invoke(messages, config)
+            except Exception as error:
+                raise LLMError(f"The {label} step failed on {self.names[role]}: {type(error).__name__}: {error}") from None
+            raw = reply["raw"]
+            used = getattr(raw, "usage_metadata", None) or {}
+            with self._lock:
+                self.usage["calls"] += 1
+                self.usage["input_tokens"] += used.get("input_tokens", 0)
+                self.usage["output_tokens"] += used.get("output_tokens", 0)
+                self.usage["cached_input_tokens"] += (used.get("input_token_details") or {}).get("cache_read", 0) or 0
+            details = getattr(raw, "response_metadata", None) or {}
+            stopped = details.get("stop_reason") or details.get("finish_reason")
+            if stopped in ("refusal", "content_filter"):
+                raise LLMError(f"{self.names[role]} declined the {label} step.")
+            if stopped in ("max_tokens", "length"):
+                raise LLMError(f"The {label} step ran out of output room ({self.max_tokens} tokens). "
+                               "Raise LEGAL_AI_LLM_MAX_TOKENS in .env.")
+            if not isinstance(reply["parsed"], dict):
+                raise LLMError(f"The {label} step did not return the JSON it was asked for"
+                               + (f": {reply['parsing_error']}" if reply.get("parsing_error") else "."))
+            return reply["parsed"]
+
+        return RunnableLambda(run, name=label)
+
+    def describe(self):
+        return {"models": dict(self.names), "effort": self.effort, "usage": dict(self.usage)}
+
+
+def agent(models, role, label, rules, schema):
+    """A LangChain chain for one agent. Call it with {"context": ..., "task": ...}; it returns a dict."""
+    return (PROMPT.partial(rules=rules) | models.structured(role, label, schema)).with_config(run_name=label)
+
+
+def ask(chain, context, task):
+    return chain.invoke({"context": context, "task": task})

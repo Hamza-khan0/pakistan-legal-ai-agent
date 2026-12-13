@@ -1,7 +1,7 @@
 """Understand the case: read the inputs and build a case record.
 
     pages = read_inputs(files=["plaint.pdf", "notice.jpg"], text="My brother took the house in 2019 ...")
-    record = build_case_record(llm, pages, objective="Recover possession")
+    record = build_case_record(recorder(models), pages, objective="Recover possession")
 
 Every page keeps its file name and page number, and every fact in the record points back to the page
 and the words it came from. A quotation the model gives is checked against that page; a fact whose
@@ -11,7 +11,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .llm import array, choice, obj, text
+from .llm import agent, array, ask, choice, obj, text
 
 FACT_STATUSES = ("documented", "alleged", "disputed", "missing")
 OCR_BELOW = 40          # a PDF page with fewer characters than this is treated as a scan
@@ -122,13 +122,18 @@ def render_pages(pages):
                        for p in pages)
 
 
-def build_case_record(llm, pages, objective=None, jurisdiction=None, procedural_stage=None):
+def recorder(models):
+    """The agent that builds the case record."""
+    return agent(models, "record", "case record", SYSTEM, RECORD)
+
+
+def build_case_record(recorder, pages, objective=None, jurisdiction=None, procedural_stage=None):
     """The case record, with each fact's quotation checked against its page."""
     given = [f"{label}: {value}" for label, value in (("Client's objective", objective), ("Jurisdiction", jurisdiction),
                                                       ("Procedural stage", procedural_stage)) if value]
     task = ("Build the case record from the inputs above."
             + (" The user also stated:\n" + "\n".join(given) + "\nUse these as given." if given else ""))
-    record = llm.complete("case record", SYSTEM, "INPUTS\n\n" + render_pages(pages), task, RECORD, effort="medium")
+    record = ask(recorder, "INPUTS\n\n" + render_pages(pages), task)
     by_page = {(p.source, p.page): p.text for p in pages}
     for fact in record["facts"]:
         if fact["status"] == "missing":

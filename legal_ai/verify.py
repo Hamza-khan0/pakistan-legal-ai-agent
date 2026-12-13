@@ -14,7 +14,7 @@ error) and, when retries run out, withholds what still fails.
 """
 from .agents import RULES, context, render_draft
 from .intake import quoted_in
-from .llm import array, choice, obj, text
+from .llm import agent, array, ask, choice, obj, text
 
 NEEDS_CITATION = {"law", "application", "strategy", "procedure"}
 
@@ -79,9 +79,14 @@ def check_citations(document, evidence, record):
     return found
 
 
-def review_argument(llm, record, evidence, document):
-    """The verifier model's verdict for each paragraph, keyed by id, and the draft-wide conflicts."""
-    result = llm.complete("verification agent", RULES, context(record, evidence), TASK + render_draft(document), REVIEW)
+def verifier(models):
+    """The agent that checks the argument. It can run on a different model from the drafter's."""
+    return agent(models, "verifier", "verification agent", RULES, REVIEW)
+
+
+def review_argument(verifier, record, evidence, document):
+    """The verifier's verdict for each paragraph, keyed by id, and the draft-wide conflicts."""
+    result = ask(verifier, context(record, evidence), TASK + render_draft(document))
     return {p["id"]: p for p in result["paragraphs"]}, result["conflicts"]
 
 
@@ -110,10 +115,10 @@ def gate(document, rule_problems, verdicts):
     return outcomes
 
 
-def verify(llm, record, evidence, document):
+def verify(verifier, record, evidence, document):
     """Run both checks and the gate. Returns {outcomes, conflicts}."""
     rules = check_citations(document, evidence, record)
-    verdicts, conflicts = review_argument(llm, record, evidence, document)
+    verdicts, conflicts = review_argument(verifier, record, evidence, document)
     return {"outcomes": gate(document, rules, verdicts), "conflicts": conflicts}
 
 

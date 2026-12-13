@@ -1,8 +1,8 @@
 # The whole system: from a case to a report for lawyer review
 
-`python -m legal_ai.system` runs every stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case. The [evidence pipeline](pipeline.md) is the second stage. The other four are built on Claude and are described here.
+`python -m legal_ai.system` runs every stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case. The [evidence pipeline](pipeline.md) is the second stage. The other four are built with LangChain and LangGraph and are described here.
 
-**These stages have been tested with a scripted stand-in for Claude, not with Claude itself.** No Anthropic sign-in exists on the development machine, so no real case has been run end to end. The tests prove the control flow, the citation checks and the report. They say nothing about the quality of the analysis.
+**These stages have been tested with scripted stand-ins for the language model, not with a real one.** The graph, the chains, the citation checks and the report are tested. The quality of the analysis is not, because no real case has been run end to end yet.
 
 | Stage | What it does | Code |
 |---|---|---|
@@ -12,7 +12,58 @@
 | 4. Verify the draft | Checks every citation and every paragraph's argument, then gates the draft. | `verify.py` |
 | 5. Report and review | Renders the report and records the lawyer's corrections. | `review.py` |
 
-`system.py` runs the stages in order and owns the loops between them.
+## How it is built
+
+- **Each agent is a LangChain chain**: a prompt, then a chat model that must answer with one JSON object following that agent's schema. `llm.py` opens the models with LangChain's `init_chat_model`, so any provider with a LangChain package can be used.
+- **The orchestration is a LangGraph graph** in `system.py`. Each stage is a node, the five specialists run side by side, and the diagram's return arrows are conditional edges.
+- **`.env` names the models and holds the key.** Nothing else in the code chooses a model.
+
+```mermaid
+graph TD;
+    read_inputs --> case_record --> find_evidence --> plan_research
+    plan_research --> research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist
+    research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist --> reconcile
+    reconcile -. authority missing .-> targeted_research
+    targeted_research -. new evidence .-> research_specialist & analysis_specialist & strategy_specialist & opposing_specialist & procedure_specialist
+    targeted_research -. nothing new .-> draft
+    reconcile -.-> draft
+    draft --> verify
+    verify -. evidence gap .-> return_to_evidence --> draft
+    verify -. reasoning or drafting error .-> draft
+    verify -. passed, or retries used up .-> report
+```
+
+`python -m legal_ai.system --graph` prints the graph exactly as LangGraph compiled it.
+
+## Set-up
+
+**1. Fill in `.env`.** It sits at the top of the repository and is never committed. [`.env.example`](../.env.example) lists every setting.
+
+| Line in `.env` | What it sets |
+|---|---|
+| `LEGAL_AI_LLM=anthropic:claude-opus-5-5` | The model for every agent, written as `provider:model` |
+| `ANTHROPIC_API_KEY=...` | The provider's key, under the provider's usual name (`OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GROQ_API_KEY`) |
+| `LEGAL_AI_LLM_VERIFIER=...` | One agent's own model. The agents are `RECORD`, `MANAGER`, `RESEARCH`, `ANALYSIS`, `STRATEGY`, `OPPOSING`, `PROCEDURE`, `DRAFTER` and `VERIFIER` |
+| `LEGAL_AI_LLM_EFFORT=high` | Reasoning effort, for Anthropic and OpenAI models |
+| `LEGAL_AI_LLM_MAX_TOKENS=32000` | The most one answer may run to |
+| `LEGAL_AI_LLM_STRUCTURED=json_schema` | How the model is made to answer in JSON. Use `function_calling` for a model without JSON-schema output |
+| `LEGAL_AI_MODEL1`, `LEGAL_AI_MODEL2`, `LEGAL_AI_MODEL3` | The folders of the three trained models, when they are not the defaults |
+
+A variable already set in the terminal wins over the file. If the model name or its key is missing, the command says which and stops before loading anything.
+
+**2. Use the project's virtual environment.** The machine's own Python has an old LangChain connector for Claude, and it was left as it is because other projects share that Python. The current connector is in `.venv`, which still uses the machine's PyTorch:
+
+```powershell
+python -m venv --system-site-packages .venv
+```
+
+```powershell
+.venv\Scripts\python -m pip install -U langchain-anthropic
+```
+
+For another provider, install its LangChain package there the same way, for example `langchain-openai`.
+
+Scanned pages need the Tesseract OCR program, which is installed on this machine.
 
 ## Run it
 
@@ -22,40 +73,23 @@
 
 Repeat `--file` for several documents. `--document "bail application brief"` changes what is drafted; the default is a research memo. `--json` saves the full result, which is what lawyer feedback is recorded against.
 
-A case takes about two minutes for the three models on a CPU, plus about ten Claude requests.
+A case takes about two minutes for the three models on a CPU, plus about ten model requests.
 
-### Set-up
+From Python:
 
-The stages need the current Anthropic SDK. Another package on this machine (`langchain-anthropic`) needs an old one, so the SDK is installed in a virtual environment inside the project that still uses the machine's PyTorch:
-
-```powershell
-python -m venv --system-site-packages .venv
+```python
+from legal_ai.system import LegalSystem
+system = LegalSystem.load()
+result = system.run(files=["plaint.pdf"], objective="Set the sale aside")
 ```
 
-```powershell
-.venv\Scripts\python -m pip install "anthropic>=2.20"
-```
-
-Claude needs a sign-in. Run `ant auth login` once (a Claude Console account), or set `ANTHROPIC_API_KEY`. The code reads the sign-in from the environment and stores no key. Without one, the command stops before loading the models and says so.
-
-Scanned pages need the Tesseract OCR program, which is installed on this machine.
-
-### Settings
-
-| Setting | Default | Change it with |
-|---|---|---|
-| Claude model | `claude-opus-5-5` | `LEGAL_AI_LLM` |
-| Reasoning effort | high (medium for the case record and the plan) | `ClaudeLLM(effort=...)` |
-| Fallback when a request is declined | on: the API reruns it on the model Anthropic recommends | `ClaudeLLM(fallbacks=False)` |
-| Extra questions from the manager's plan | 3 | `LegalSystem(planned_issues=...)` |
-| Rounds of targeted research | 1 | `LegalSystem(research_rounds=...)` |
-| Verification retries | 2 | `LegalSystem(verify_retries=...)` |
+`LegalSystem(pipeline, models, research_rounds=1, verify_retries=2, planned_issues=3)` sets the loop limits. Pass `checkpointer=` (any LangGraph checkpointer) to save the state after every node, and `system.graph` is the compiled graph for streaming or tracing with LangSmith.
 
 ## Stage 1: understand the case
 
 `read_inputs` returns the text page by page, and each page keeps its file name and page number. A PDF page with almost no text layer is treated as a scan and read by OCR, and so is an image.
 
-`build_case_record` asks Claude for the record: a neutral summary, the client's goals, the jurisdiction, the procedural stage, a timeline and the facts. Each fact is **documented**, **alleged**, **disputed** or **missing**, and names the page and the exact words it comes from. The code then looks for those words on that page. A fact whose quotation is not there is marked in the record and in the report, and the agents are told.
+`build_case_record` asks the record agent for the record: a neutral summary, the client's goals, the jurisdiction, the procedural stage, a timeline and the facts. Each fact is **documented**, **alleged**, **disputed** or **missing**, and names the page and the exact words it comes from. The code then looks for those words on that page. A fact whose quotation is not there is marked in the record and in the report, and the agents are told.
 
 The manager then reads the record and may add up to three research questions to the ones Model 1 raises. Model 1 knows 29 kinds of issue, so this is how a question outside that list gets researched.
 
@@ -83,7 +117,7 @@ Two checks run on every paragraph.
 
 **Citations are checked by rule, not by a model.** The cited authority must be in the package. The quoted words must be in that authority's text, allowing for case, line breaks and curly quotation marks. The fact ids must be in the case record. A paragraph that states or applies law must cite something.
 
-**The argument is checked by a separate Claude request** that did not write the draft. It decides whether the quoted passage supports the specific claim, whether the rule applies, and whether the record holds the facts relied on. It names the problem: an evidence gap, a fact gap, a reasoning error or a drafting error.
+**The argument is checked by a separate verification agent** that did not write the draft. Give it a different model from the drafter's with `LEGAL_AI_LLM_VERIFIER` if you want an independent check. It decides whether the quoted passage supports the specific claim, whether the rule applies, and whether the record holds the facts relied on. It names the problem: an evidence gap, a fact gap, a reasoning error or a drafting error.
 
 The gate then gives each paragraph one outcome:
 
@@ -113,12 +147,13 @@ The kinds are `missed_issue`, `irrelevant_authority`, `citation_error`, `wrong_a
 
 ## Known limits
 
-- **Not run with Claude yet.** See the note at the top.
+- **Not run with a real language model yet.** See the note at the top.
+- **A declined request stops the run.** If the provider refuses a step, the run ends with a message naming the step. The earlier direct-SDK build asked Anthropic to retry on another model; LangChain has no equivalent setting.
 - **The evidence is the weak link.** The agents can only cite what the pipeline retrieves. On held-out cases about four in five packages miss a provision the court relied on, and Model 3 cannot yet tell a complete package from an incomplete one, so every issue is reported as *unchecked*. Expect many caveats and withheld points until Models 2 and 3 are retrained. See [how the three models measure up](pipeline.md#how-the-three-models-measure-up).
 - **Statutes only.** The library holds twelve Acts and no judgments. The research specialist cannot trace precedents or later treatment, and the opposing-counsel specialist has no adverse case law to use.
 - **A quotation check is not a meaning check.** The rule-based check proves the quoted words exist. Whether they support the claim rests on the verifier model, which can be wrong.
 - **OCR errors pass into the record.** A fact quoted from a badly scanned page can fail its quotation check even when it is right. Pages read by OCR are labelled for the agents.
-- **Long case files are not split.** All input pages go to Claude in one request.
+- **Long case files are not split.** All input pages go to the record agent in one request.
 - **Feedback is stored, not used.** Nothing reads the feedback file yet.
 - **No lawyer has reviewed** any prompt, output or report.
 
@@ -128,4 +163,4 @@ The kinds are `missed_issue`, `irrelevant_authority`, `citation_error`, `wrong_a
 python -m pytest tests/test_system.py
 ```
 
-A scripted model answers each step, and every answer is checked against that step's JSON schema. The tests cover page numbering and OCR, the quotation check on facts, each citation rule, the gate's three outcomes, a full run to a report, a misquoted citation sent back for redrafting, an evidence gap sent back to the library, the manager's targeted research, withholding after retries run out, feedback capture, and the shape of the request sent to Claude.
+The tests run the real LangGraph graph and the real LangChain chains. Only the model at the end of each chain is scripted, and every scripted answer is checked against that agent's JSON schema. They cover page numbering and OCR, the quotation check on facts, each citation rule, the gate's three outcomes, a full run to a report, a misquoted citation sent back for redrafting, an evidence gap sent back to the library, the manager's targeted research, withholding after retries run out, feedback capture, the graph's edges, reading models and keys from the environment, and how a declined, truncated or unparsed answer is handled.

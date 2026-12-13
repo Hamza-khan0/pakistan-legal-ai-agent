@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pakistan Legal AI: architecture and status</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --card: #ffffff; --ink: #1d2433; --muted: #5b6475; --line: #d9d6cc;
+    --done: #1f7a4d; --done-bg: #e3f3ea; --part: #9a6700; --part-bg: #fbf0d3;
+    --todo: #b3261e; --todo-bg: #fbe4e2; --wait: #3b5bdb; --wait-bg: #e5ebff; --accent: #24406b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1d222b; --ink: #e8eaf0; --muted: #a0a8b8; --line: #343b48;
+      --done: #6fd39b; --done-bg: #173626; --part: #f0c35a; --part-bg: #3a2f10;
+      --todo: #ff8a80; --todo-bg: #41201d; --wait: #9db4ff; --wait-bg: #1e2a52; --accent: #9db4ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 38px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 0; }
+  p { margin: 6px 0; }
+  .sub { color: var(--muted); margin-bottom: 18px; }
+  code { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  .done { color: var(--done); background: var(--done-bg); }
+  .part { color: var(--part); background: var(--part-bg); }
+  .todo { color: var(--todo); background: var(--todo-bg); }
+  .wait { color: var(--wait); background: var(--wait-bg); }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tile b { display: block; font-size: 14px; margin-bottom: 2px; }
+  .tile span { color: var(--muted); font-size: 13.5px; }
+  .flow { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; overflow-x: auto; }
+  svg { display: block; min-width: 980px; width: 100%; height: auto; }
+  svg text { font: 13px "Segoe UI", system-ui, sans-serif; fill: var(--ink); }
+  svg .small { font-size: 11px; fill: var(--muted); }
+  svg .box { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
+  svg .off { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  svg .arrow { stroke: var(--ink); stroke-width: 1.6; fill: none; marker-end: url(#head); }
+  svg .loop { stroke: var(--part); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; marker-end: url(#headloop); }
+  svg .looptext { fill: var(--part); font-size: 11.5px; }
+  .stage { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--accent); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+  .stage > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 4px; }
+  .stage > header .where { color: var(--muted); font-size: 13px; }
+  .stage > p.purpose { color: var(--muted); margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-top: 1px solid var(--line); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border-top: none; }
+  td:first-child { width: 17%; font-weight: 600; }
+  td:nth-child(2) { width: 22%; } td:nth-child(3) { width: 24%; } td:nth-child(4) { width: 18%; }
+  .down { text-align: center; color: var(--muted); font-size: 20px; line-height: 1; margin: -4px 0; }
+  ol.next { padding-left: 22px; } ol.next li { margin: 7px 0; }
+  .who { font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; margin-left: 6px; white-space: nowrap; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 34px; }
+  @media (max-width: 800px) { table, tbody, tr, td { display: block; width: 100% !important; } thead { display: none; } td { border-top: none; padding: 3px 0; } tr { border-top: 1px solid var(--line); padding: 8px 0; display: block; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pakistan Legal AI: architecture and status</h1>
+  <p class="sub">What each module does, how it does it, what is built, and what remains. Status as of 11 December 2026, branch <code>evidence-pipeline</code>.</p>
+
+  <div class="summary">
+    <div class="tile"><b>Every stage has working code</b><span>The five runtime stages are connected in one LangGraph graph and pass 46 automated tests.</span></div>
+    <div class="tile"><b>No real case has run end to end</b><span>The agent stages have only run with scripted stand-ins for the language model. The API key in <code>.env</code> is still blank.</span></div>
+    <div class="tile"><b>Evidence quality is the weak link</b><span>Model 2 adds little and Model 3 is at chance on real packages. Both wait on retraining.</span></div>
+    <div class="tile"><b>The library is small</b><span>2,877 provisions from 12 Acts. No judgments, no meaning-based search, no relationship graph.</span></div>
+  </div>
+  <div class="legend">
+    <span><span class="badge done">Built and measured</span> works and has numbers behind it</span>
+    <span><span class="badge part">Built, unproven</span> code and tests exist, real-world quality unknown</span>
+    <span><span class="badge wait">Needs retraining</span> built, but the trained model is not good enough</span>
+    <span><span class="badge todo">Not started</span></span>
+  </div>
+
+  <h2>The system at a glance</h2>
+  <div class="flow">
+    <svg viewBox="0 0 1120 300" role="img" aria-label="Flow of a case through the five stages, with the offline library feeding evidence retrieval and return loops from verification">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        <marker id="headloop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill: var(--part)"/></marker>
+      </defs>
+      <g style="color: var(--ink)">
+        <!-- offline -->
+        <rect class="off" x="250" y="14" width="250" height="52" rx="8"/>
+        <text x="375" y="36" text-anchor="middle" font-weight="600">Legal library and training data</text>
+        <text x="375" y="54" text-anchor="middle" class="small">built offline: statutes, citing contexts, datasets</text>
+        <path class="arrow" d="M375,66 L375,118"/>
+
+        <!-- stages -->
+        <rect class="box" x="20" y="120" width="180" height="70" rx="8"/>
+        <text x="110" y="146" text-anchor="middle" font-weight="600">1 Understand the case</text>
+        <text x="110" y="164" text-anchor="middle" class="small">read inputs, case record,</text>
+        <text x="110" y="178" text-anchor="middle" class="small">research plan</text>
+
+        <rect class="box" x="245" y="120" width="260" height="70" rx="8"/>
+        <text x="375" y="146" text-anchor="middle" font-weight="600">2 Find evidence (PH-RAG)</text>
+        <text x="375" y="164" text-anchor="middle" class="small">Model 1 issues · library search ·</text>
+        <text x="375" y="178" text-anchor="middle" class="small">Model 2 ranking · Model 3 sufficiency</text>
+
+        <rect class="box" x="550" y="120" width="190" height="70" rx="8"/>
+        <text x="645" y="146" text-anchor="middle" font-weight="600">3 Analyze and draft</text>
+        <text x="645" y="164" text-anchor="middle" class="small">five specialists, manager,</text>
+        <text x="645" y="178" text-anchor="middle" class="small">drafting agent</text>
+
+        <rect class="box" x="785" y="120" width="140" height="70" rx="8"/>
+        <text x="855" y="146" text-anchor="middle" font-weight="600">4 Verify</text>
+        <text x="855" y="164" text-anchor="middle" class="small">citations, argument,</text>
+        <text x="855" y="178" text-anchor="middle" class="small">quality gate</text>
+
+        <rect class="box" x="970" y="120" width="130" height="70" rx="8"/>
+        <text x="1035" y="146" text-anchor="middle" font-weight="600">5 Report</text>
+        <text x="1035" y="164" text-anchor="middle" class="small">lawyer review,</text>
+        <text x="1035" y="178" text-anchor="middle" class="small">feedback capture</text>
+
+        <path class="arrow" d="M200,155 L243,155"/>
+        <path class="arrow" d="M505,155 L548,155"/>
+        <path class="arrow" d="M740,155 L783,155"/>
+        <path class="arrow" d="M925,155 L968,155"/>
+
+        <!-- loops -->
+        <path class="loop" d="M855,190 C855,292 420,292 420,192"/>
+        <text x="640" y="284" text-anchor="middle" class="looptext">evidence gap: search the library again (at most twice)</text>
+        <path class="loop" d="M830,190 C830,232 680,232 680,192"/>
+        <text x="760" y="246" text-anchor="middle" class="looptext">reasoning or drafting error</text>
+        <path class="loop" d="M645,120 C645,84 470,84 470,118"/>
+        <text x="560" y="84" text-anchor="middle" class="looptext">manager asks for targeted research (once)</text>
+        <path class="loop" d="M300,190 C300,292 90,292 90,192"/>
+        <text x="196" y="284" text-anchor="middle" class="looptext">missing fact: ask the client</text>
+        <path class="loop" d="M1035,120 C1035,40 700,40 502,40"/>
+        <text x="810" y="28" text-anchor="middle" class="looptext">lawyer feedback, for later evaluation and training (stored, not yet used)</text>
+      </g>
+    </svg>
+  </div>
+  <p class="sub" style="margin-top:8px">Solid arrows are the forward path. Dashed arrows are return paths. Orchestration: a LangGraph graph in <code>legal_ai/system.py</code>. Each agent: a LangChain chain. Models and keys: <code>.env</code>.</p>
+
+  <h2>Module by module</h2>
+
+  <section class="stage" style="border-left-color: var(--muted)">
+    <header><h3>0 · Legal library and training data (offline)</h3><span class="where"><code>data/</code>, <code>tools/</code>, <code>models/*.ipynb</code>, <code>legal_ai/library.py</code></span></header>
+    <p class="purpose">Prepares what the runtime system searches and what the three models learn from. Nothing here runs during a case.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Statute library <span class="badge done">Built and measured</span></td>
+          <td>Holds the law the system may cite, with page and link for each provision.</td>
+          <td>Cleaned federal and provincial law archives, split into provisions with Act, section number, text, source page and URL.</td>
+          <td>2,877 provisions from 12 Acts (PPC, CrPC, CPC, Qanun-e-Shahadat, Transfer of Property, tax Acts and others).</td>
+          <td>Add the Acts the cases need (Specific Relief, Limitation, family, rent, arbitration, service). Fix OCR errors in provisions.</td></tr>
+        <tr><td>Judgment corpus <span class="badge part">Built, unproven</span></td>
+          <td>Supplies training queries, and later the precedents to search.</td>
+          <td>Collected court judgments; statute citations mined from them as "this fact pattern cites this provision".</td>
+          <td>Collected and used to build training data and the citing-context index.</td>
+          <td>Make judgments searchable as authorities. Build the legal-relationship graph (cites, follows, overrules).</td></tr>
+        <tr><td>Training datasets <span class="badge done">Built and measured</span></td>
+          <td>Labelled examples for Models 1, 2 and 3.</td>
+          <td>Builder scripts in <code>tools/</code>. Wrong answers for Models 2 and 3 now come from the real library search, so training matches deployment.</td>
+          <td>Model 1 Release 1; Model 2 Release 3; Model 3 Release 2 (6,396 packages). All uploaded to Google Drive with their Colab notebooks.</td>
+          <td>Lawyer review of labels. Larger, more varied Model 1 data beyond its 29 issue types.</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="down">▼</div>
+
+  <section class="stage">
+    <header><h3>1 · Understand the case</h3><span class="where"><code>legal_ai/intake.py</code>, <code>agents.plan</code></span></header>
+    <p class="purpose">Turns whatever the lawyer supplies into one structured, source-linked case record that every later stage reads.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Read the inputs <span class="badge done">Built and measured</span></td>
+          <td>Extracts text from typed questions, PDFs, Word files and scans, keeping file name and page number.</td>
+          <td>PyMuPDF for PDF text; Tesseract OCR for scanned pages and images; python-docx for Word.</td>
+          <td>Working and tested, including a scanned page.</td>
+          <td>Urdu documents (OCR is English only). Splitting very long case files.</td></tr>
+        <tr><td>Case record <span class="badge part">Built, unproven</span></td>
+          <td>Summary, goals, jurisdiction, stage, timeline, and facts marked documented, alleged, disputed or missing.</td>
+          <td>A record agent (LangChain chain) returns JSON. Code then checks each fact's quotation against the page it names and flags any that is not there.</td>
+          <td>Chain, schema and quotation check built and tested with a scripted model.</td>
+          <td>Run on real documents with a real model. Lawyer review of the prompt.</td></tr>
+        <tr><td>Research plan <span class="badge part">Built, unproven</span></td>
+          <td>Manager agent adds research questions that Model 1 cannot raise.</td>
+          <td>Manager chain reads the record and returns up to three extra questions, each sent through the evidence pipeline.</td>
+          <td>Built and tested with a scripted model.</td>
+          <td>Real-model run. Tracking work across several cases or sessions.</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="down">▼</div>
+
+  <section class="stage">
+    <header><h3>2 · Find evidence with PH-RAG</h3><span class="where"><code>legal_ai/pipeline.py</code>, <code>library.py</code>, <code>models/</code>, <code>issues.py</code></span></header>
+    <p class="purpose">For each legal issue, retrieves a package of six authorities and judges whether they are enough. This is the only stage that has run on real cases.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Model 1: issue discovery <span class="badge done">Built and measured</span></td>
+          <td>Names the areas of law, the implicit issues, the remedies and the missing facts.</td>
+          <td>Two BERT encoders joined by cross-attention, with four output heads. Output layers refitted and thresholds calibrated. An issue catalogue maps each label to a research question.</td>
+          <td>Top issue correct on 91% of 45 held-out cases (64% before the refit). Top two: 98%.</td>
+          <td>Full retrain with the notebook's new loss. More than 29 issue types.</td></tr>
+        <tr><td>Library search <span class="badge done">Built and measured</span></td>
+          <td>Finds candidate provisions for each issue.</td>
+          <td>Keyword search (BM25) plus search over how courts have cited each provision, merged by rank fusion. Meaning-based search is wired in but off.</td>
+          <td>The top 50 holds about two-thirds of the provisions courts relied on. The top six holds about a quarter.</td>
+          <td>Download the embedding model to turn on meaning-based search. Search judgments. Relationship graph.</td></tr>
+        <tr><td>Model 2: applicability ranking <span class="badge wait">Needs retraining</span></td>
+          <td>Orders the candidates by how well they fit the facts and the issue.</td>
+          <td>Same architecture as Model 1 with a scoring head. Its rank is fused with the search rank.</td>
+          <td>Alone it is worse than the search. Fused, recall in the top six rises from 0.267 to 0.308 on validation and 0.241 to 0.262 on test.</td>
+          <td>Retrain on Release 3 in Colab, then re-measure with <code>evaluate_rerank</code>.</td></tr>
+        <tr><td>Model 3: sufficiency gate <span class="badge wait">Needs retraining</span></td>
+          <td>Decides whether the package covers the issue, sorts it into supporting, adverse and neutral, and names what is missing.</td>
+          <td>Encoders plus a set transformer over the six authorities. A check on real pipeline packages decides whether its verdict is followed or only reported.</td>
+          <td>On real packages it cannot tell complete from incomplete (AUROC 0.51), so it is advisory and every issue is reported as unchecked.</td>
+          <td>Retrain on Release 2 in Colab, recalibrate, and pass the check (lower bound 0.6) before it is followed.</td></tr>
+        <tr><td>Retry loops <span class="badge part">Built, unproven</span></td>
+          <td>Missing authority: search again, narrower or broader. Missing fact: ask the client. After two retries: qualify or withhold.</td>
+          <td>Loop in <code>Pipeline.run_issue</code> driven by Model 3's actions.</td>
+          <td>Every branch tested with a scripted gate.</td>
+          <td>Switches on by itself once Model 3 passes its check.</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="down">▼</div>
+
+  <section class="stage">
+    <header><h3>3 · Analyze the evidence and draft</h3><span class="where"><code>legal_ai/agents.py</code></span></header>
+    <p class="purpose">Agents reason over the same case record and evidence package. One rule binds them all: a legal point must cite an authority in the package and quote its words, or be reported as a gap.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Five specialists <span class="badge part">Built, unproven</span></td>
+          <td>Research (what each authority provides), Analysis (law applied to facts), Strategy (remedies compared), Opposing counsel (weaknesses), Procedure (forum, deadlines).</td>
+          <td>Five LangChain chains with one shared rule set and one role brief each, run side by side as graph nodes. Each returns findings with citations and a list of gaps.</td>
+          <td>Chains, prompts and schemas built. Tested with scripted models.</td>
+          <td>Real-model run and lawyer review of outputs. Precedents and later treatment, once judgments are searchable.</td></tr>
+        <tr><td>Manager reconciliation <span class="badge part">Built, unproven</span></td>
+          <td>One position per issue, disagreements resolved or marked unresolved, questions for the client.</td>
+          <td>Manager chain reads all five reports. It may request targeted research once, which runs the evidence pipeline and then the specialists again.</td>
+          <td>Built and tested, including the research loop.</td>
+          <td>Real-model run.</td></tr>
+        <tr><td>Drafting agent <span class="badge part">Built, unproven</span></td>
+          <td>Writes the memo, brief or other document.</td>
+          <td>Drafter chain writes typed paragraphs (law, application, strategy, procedure, fact, caveat), each with citations and fact references.</td>
+          <td>Built and tested, including redrafting from the verifier's notes.</td>
+          <td>Real-model run. House styles and court-ready document formats.</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="down">▼</div>
+
+  <section class="stage">
+    <header><h3>4 · Verify the draft</h3><span class="where"><code>legal_ai/verify.py</code></span></header>
+    <p class="purpose">Nothing reaches the lawyer without passing two checks. What fails after the retries is removed and listed with the reason.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Citation check <span class="badge done">Built and measured</span></td>
+          <td>Confirms each cited authority exists and the quoted words are in it.</td>
+          <td>Plain code, no model: authority id in the package, quotation found in its text, fact ids in the record, and every legal paragraph cites something.</td>
+          <td>Every rule tested.</td>
+          <td>Nothing for statutes. Extend to judgments when they are added.</td></tr>
+        <tr><td>Argument check <span class="badge part">Built, unproven</span></td>
+          <td>Confirms the passage supports the claim, the law applies, and the record holds the facts.</td>
+          <td>A separate verifier chain gives each paragraph a verdict and names the problem. It can run on a different model from the drafter's.</td>
+          <td>Built and tested with a scripted model.</td>
+          <td>Real-model run. Measure how often it misses a wrong claim.</td></tr>
+        <tr><td>Quality gate and loops <span class="badge done">Built and measured</span></td>
+          <td>Pass, qualify or fail each paragraph. Route failures back.</td>
+          <td>Conditional edges in the graph: an evidence gap goes back to the library, any failure goes back to the drafter, twice at most. Then withhold.</td>
+          <td>All paths tested: redraft, new search, withholding, full withholding.</td>
+          <td>Nothing structural.</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="down">▼</div>
+
+  <section class="stage">
+    <header><h3>5 · Report for lawyer review</h3><span class="where"><code>legal_ai/review.py</code></span></header>
+    <p class="purpose">Shows the analysis with everything needed to check it, and records what the lawyer corrects.</p>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Report <span class="badge done">Built and measured</span></td>
+          <td>The memo, what was qualified or withheld, client questions, the case record and the evidence package.</td>
+          <td>Markdown rendering of the saved result, with each citation's passage, page and link, and each fact's status and source.</td>
+          <td>Working. Produced in a rehearsal with the three real models.</td>
+          <td>A user interface. Word or PDF export.</td></tr>
+        <tr><td>Feedback capture <span class="badge part">Built, unproven</span></td>
+          <td>Records missed issues, irrelevant authorities, citation errors and wrong analysis.</td>
+          <td><code>python -m legal_ai.review</code> appends each correction, with the text it refers to, to a local file.</td>
+          <td>Recording and listing work.</td>
+          <td>Use the feedback for evaluation and retraining. Second-lawyer confirmation step.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="stage" style="border-left-color: var(--muted)">
+    <header><h3>Across all stages</h3><span class="where"><code>legal_ai/system.py</code>, <code>llm.py</code>, <code>config.py</code>, <code>tests/</code></span></header>
+    <table>
+      <thead><tr><th>Module</th><th>Function</th><th>How it is achieved</th><th>Done so far</th><th>Remains</th></tr></thead>
+      <tbody>
+        <tr><td>Orchestration <span class="badge done">Built and measured</span></td>
+          <td>Runs the stages in order and owns every loop and limit.</td>
+          <td>A LangGraph state graph: one node per step, parallel specialist nodes, conditional edges for the return paths.</td>
+          <td>Compiles and runs end to end in tests and in a rehearsal with the three real models (about 2.5 minutes on CPU).</td>
+          <td>Saving and resuming runs (a checkpointer can be passed in, none is set up). Pausing for a lawyer mid-case.</td></tr>
+        <tr><td>Model configuration <span class="badge part">Built, unproven</span></td>
+          <td>Chooses the language model for each agent and holds the key.</td>
+          <td><code>.env</code> at the top of the repository, read at start-up. Models are named <code>provider:model</code> and opened through LangChain, one line per agent if wanted.</td>
+          <td><code>.env</code> created with defaults. Missing model or key is reported before anything loads.</td>
+          <td>Paste the API key. First real run.</td></tr>
+        <tr><td>Tests <span class="badge done">Built and measured</span></td>
+          <td>Guard every stage and loop against regressions.</td>
+          <td>46 tests with tiny models, the real tokenizer and library, the real graph and chains, and scripted language models.</td>
+          <td>All pass.</td>
+          <td>Tests against a real language model on a fixed set of cases.</td></tr>
+        <tr><td>System evaluation <span class="badge todo">Not started</span></td>
+          <td>Shows whether the whole system beats plain retrieval, and how often it is wrong.</td>
+          <td>A benchmark of lawyer-reviewed questions scored for issue discovery, citation accuracy and unsupported claims, against keyword and semantic baselines.</td>
+          <td>Per-model checks only (Models 1, 2 and 3 on held-out cases).</td>
+          <td>Build the benchmark and run it.</td></tr>
+        <tr><td>Lawyer review <span class="badge todo">Not started</span></td>
+          <td>Confirms labels, prompts and outputs are legally sound.</td>
+          <td>Review by practising lawyers, fed back through the feedback file.</td>
+          <td>None.</td>
+          <td>All of it.</td></tr>
+        <tr><td>User interface <span class="badge todo">Not started</span></td>
+          <td>Lets a lawyer run a case and review the report without a terminal.</td>
+          <td>A web or desktop front end over <code>LegalSystem.run</code> and the feedback recorder.</td>
+          <td>Command line only.</td>
+          <td>All of it.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <h2>What remains, in order</h2>
+  <ol class="next">
+    <li><b>Paste the API key into <code>.env</code> and run the first real case.</b> <span class="who">you</span> This is the only thing blocking an end-to-end run with a real language model.</li>
+    <li><b>Retrain Model 2 (Release 3) and Model 3 (Release 2) on Colab and hand over the bundles.</b> <span class="who">you</span></li>
+    <li><b>Install and measure the retrained models.</b> <span class="who">Claude</span> Re-run the ranking and gate checks, recalibrate thresholds, and let Model 3's verdict be followed if it passes.</li>
+    <li><b>Review real outputs and tune the agent prompts.</b> <span class="who">both</span> The first real runs will show where the agents and the verifier go wrong.</li>
+    <li><b>Widen the library.</b> Add the missing Acts, turn on meaning-based search, then make judgments searchable.</li>
+    <li><b>Build the system benchmark</b> and compare against retrieval baselines.</li>
+    <li><b>Use the lawyer feedback</b> for evaluation and retraining.</li>
+    <li><b>Build the legal-relationship graph</b> and a user interface.</li>
+  </ol>
+
+  <footer>Source guides: <code>docs/system.md</code> (stages 1 and 3 to 5), <code>docs/pipeline.md</code> (stage 2 and model measurements), <code>docs/data/</code> (datasets). No lawyer has reviewed any model, label, prompt or output of this system.</footer>
+</main>
+</body>
+</html>

@@ -1,15 +1,22 @@
-"""The stages around the evidence pipeline: intake, agents, verification and review, with a scripted model."""
+"""The stages around the evidence pipeline: intake, agents, verification and review.
+
+The LangGraph graph and the LangChain chains are the real ones. Only the model at the end of each
+chain is scripted.
+"""
 import json
 import re
-from types import SimpleNamespace
 
 import jsonschema
 import pytest
 import torch
 
+pytest.importorskip("langgraph")
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+
 from legal_ai import agents, review
-from legal_ai.intake import build_case_record, quoted_in, read_inputs
-from legal_ai.llm import ClaudeLLM, LLMError
+from legal_ai.intake import build_case_record, quoted_in, read_inputs, recorder
+from legal_ai.llm import LLMError, Models
 from legal_ai.models.model1 import IssueFinder
 from legal_ai.models.model2 import Reranker
 from legal_ai.models.model3 import StandInGate, SufficiencyGate
@@ -21,19 +28,27 @@ STATEMENT = ("My brother Aslam sold our late father's house in Lahore to a neigh
              "of attorney that I never signed. I learned of the sale deed last month. He says I agreed orally.")
 
 
-class ScriptedLLM:
-    """Answers each step from a handler named after it, and checks the answer against the step's schema."""
-    model = "scripted"
+class ScriptedModels:
+    """Stands in for llm.Models: answers each agent from a handler named after the first word of its
+    label, and checks the answer against the agent's schema."""
 
     def __init__(self, **handlers):
-        self.handlers, self.calls, self.usage = handlers, [], {}
+        self.handlers, self.calls = handlers, []
 
-    def complete(self, name, system, context, task, schema, effort=None):
-        key = name.split()[0]
-        self.calls.append(key)
-        answer = self.handlers[key](context, task)
-        jsonschema.validate(answer, schema)
-        return json.loads(json.dumps(answer))
+    def structured(self, role, label, schema):
+        key = label.split()[0]
+
+        def run(prompt):
+            system, human = prompt.to_messages()
+            self.calls.append(key)
+            answer = self.handlers[key](system.content, human.content)
+            jsonschema.validate(answer, schema)
+            return json.loads(json.dumps(answer))
+
+        return RunnableLambda(run, name=label)
+
+    def describe(self):
+        return {"models": {"all": "scripted"}, "effort": None, "usage": {}}
 
 
 def authorities_in(context):
@@ -113,10 +128,10 @@ def pipeline(library, model2_bundle):
 
 def system_with(pipeline, **handlers):
     script = {"case": record_answer, "plan": plan_answer, "manager": positions_answer(),
-              "drafting": draft_answer(), "verification": verdicts_answer(), **handlers}
-    script.setdefault("specialists", findings_answer)
-    llm = ScriptedLLM(**{**{role: script["specialists"] for role in agents.ROLES}, **script})
-    return LegalSystem(pipeline, llm), llm
+              "drafting": draft_answer(), "verification": verdicts_answer(),
+              **{role: findings_answer for role in agents.ROLES}, **handlers}
+    models = ScriptedModels(**script)
+    return LegalSystem(pipeline, models), models
 
 
 # ---------------------------------------------------------------- intake
@@ -162,7 +177,8 @@ def test_a_scanned_page_is_read_by_ocr(tmp_path):
 
 
 def test_a_fact_whose_quotation_is_not_in_the_inputs_is_marked():
-    record = build_case_record(ScriptedLLM(case=record_answer), read_inputs(text=STATEMENT), objective="Recover the house")
+    record = build_case_record(recorder(ScriptedModels(case=record_answer)), read_inputs(text=STATEMENT),
+                               objective="Recover the house")
     checked = {f["id"]: f["source_verified"] for f in record["facts"]}
     assert checked == {"F1": True, "F2": False, "F3": None}
     assert record["objective"] == "Recover the house" and record["jurisdiction"] == "Punjab"
@@ -225,7 +241,8 @@ def test_nothing_is_released_when_no_legal_point_passes():
 def test_a_case_runs_from_statement_to_report(pipeline, tmp_path):
     system, llm = system_with(pipeline)
     result = system.run(text=STATEMENT, objective="Recover the house")
-    assert llm.calls == ["case", "plan", *agents.ROLES, "manager", "drafting", "verification"]
+    assert llm.calls[:2] == ["case", "plan"] and llm.calls[7:] == ["manager", "drafting", "verification"]
+    assert sorted(llm.calls[2:7]) == sorted(agents.ROLES)               # the five specialists run side by side
     (issue,) = result["evidence"]["issues"]
     assert issue["origin"] == "manager's research plan" and len(issue["authorities"]) == 6
     assert result["memo"]["status"] == "released" and not result["memo"]["withheld"]
@@ -295,50 +312,89 @@ def test_a_point_of_law_without_authority_is_withheld(pipeline):
     assert "without citing an authority" in result["memo"]["withheld"][0]["reasons"][0]
 
 
-# ---------------------------------------------------------------- the Claude client
-class FakeStream:
-    def __init__(self, message):
-        self.message = message
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *error):
-        return False
-
-    def get_final_message(self):
-        return self.message
+def test_a_case_with_no_research_question_stops_with_a_reason(pipeline):
+    system, _ = system_with(pipeline, plan=lambda context, task: {"issues": []})
+    with pytest.raises(ValueError, match="No research question"):
+        system.run(text=STATEMENT)
 
 
-def fake_client(stop_reason="end_turn", reply='{"ok": true}'):
-    sent = {}
-
-    def stream(**request):
-        sent.update(request)
-        return FakeStream(SimpleNamespace(
-            stop_reason=stop_reason, content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=reply)],
-            usage=SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=7)))
-
-    messages = SimpleNamespace(stream=stream)
-    return SimpleNamespace(messages=messages, beta=SimpleNamespace(messages=messages)), sent
+def test_the_graph_has_every_stage_and_return_path(pipeline):
+    system, _ = system_with(pipeline)
+    drawing = system.graph.get_graph().draw_mermaid()
+    for edge in ("plan_research --> opposing_specialist", "opposing_specialist --> reconcile",
+                 "reconcile -.-> targeted_research", "targeted_research -.-> research_specialist",
+                 "verify -.-> return_to_evidence", "return_to_evidence --> draft", "verify -.-> draft", "verify -.-> report"):
+        assert edge in drawing
 
 
-def test_requests_ask_for_json_and_a_fallback_and_cache_the_case():
-    pytest.importorskip("anthropic")
-    client, sent = fake_client()
-    llm = ClaudeLLM(client=client)
-    assert llm.complete("manager", "rules", "the case", "do it", {"type": "object"}) == {"ok": True}
-    assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
-    assert sent["betas"] == ["server-side-fallback-2026-07-01"]
-    assert sent["output_config"] == {"effort": "high", "format": {"type": "json_schema", "schema": {"type": "object"}}}
-    assert sent["system"][1] == {"type": "text", "text": "the case", "cache_control": {"type": "ephemeral"}}
-    assert "thinking" not in sent and "temperature" not in sent
-    assert llm.usage == {"calls": 1, "input_tokens": 10, "cached_input_tokens": 7, "output_tokens": 5}
+# ---------------------------------------------------------------- the models named in .env
+ENV = {"LEGAL_AI_LLM": "anthropic:claude-opus-5-5", "ANTHROPIC_API_KEY": "not-a-real-key",
+       "LEGAL_AI_LLM_VERIFIER": "ollama:llama3", "LEGAL_AI_LLM_EFFORT": "high"}
 
 
-@pytest.mark.parametrize("stop_reason, message", [("refusal", "declined"), ("max_tokens", "ran out of output room")])
-def test_a_declined_or_truncated_step_stops_the_run(stop_reason, message):
-    pytest.importorskip("anthropic")
-    client, _ = fake_client(stop_reason)
+def test_each_agent_takes_its_model_from_the_environment():
+    models = Models(ENV)
+    assert models.names["verifier"] == "ollama:llama3" and models.names["drafter"] == "anthropic:claude-opus-5-5"
+    assert models.effort == "high" and models.max_tokens == 32000 and models.method == "json_schema"
+
+
+@pytest.mark.parametrize("env, message", [
+    ({}, "No model is named"),
+    ({"LEGAL_AI_LLM": "claude-opus-5-5", "ANTHROPIC_API_KEY": "x"}, "provider:model"),
+    ({"LEGAL_AI_LLM": "anthropic:claude-opus-5-5", "ANTHROPIC_API_KEY": " "}, "needs ANTHROPIC_API_KEY"),
+    ({"LEGAL_AI_LLM": "anthropic:claude-opus-5-5", "ANTHROPIC_API_KEY": "x", "LEGAL_AI_LLM_DRAFTER": "openai:gpt-5.1"},
+     "needs OPENAI_API_KEY"),
+])
+def test_a_missing_model_or_key_is_reported_before_anything_runs(env, message):
     with pytest.raises(LLMError, match=message):
-        ClaudeLLM(client=client, fallbacks=False).complete("manager", "rules", "the case", "do it", {"type": "object"})
+        Models(env)
+
+
+class FakeChat:
+    """A chat model as LangChain's structured output returns it: the raw message, and the parsed JSON."""
+
+    def __init__(self, kind="anthropic-chat", stop="end_turn", parsed=None):
+        self._llm_type, self.stop, self.parsed, self.seen = kind, stop, {"ok": True} if parsed is None else parsed, {}
+
+    def with_structured_output(self, schema, method, include_raw):
+        self.seen.update(schema=schema, method=method)
+
+        def reply(messages):
+            self.seen["messages"] = messages
+            raw = AIMessage(content="", response_metadata={"stop_reason": self.stop},
+                            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15,
+                                            "input_token_details": {"cache_read": 7}})
+            return {"raw": raw, "parsed": self.parsed or None, "parsing_error": None}
+        return RunnableLambda(reply)
+
+
+def chain_on(chat):
+    from legal_ai.llm import agent
+    models = Models(ENV)
+    models._chat = {name: chat for name in set(models.names.values())}
+    return agent(models, "manager", "plan of research", "the rules", {"type": "object"}), models
+
+
+def test_an_agent_chain_asks_for_json_and_marks_the_case_for_caching():
+    chat = FakeChat()
+    chain, models = chain_on(chat)
+    assert chain.invoke({"context": "the {case} file", "task": "do {this}"}) == {"ok": True}
+    system, human = chat.seen["messages"]
+    assert system.content == [{"type": "text", "text": "the rules\n\nthe {case} file", "cache_control": {"type": "ephemeral"}}]
+    assert human.content == "do {this}"
+    assert chat.seen["method"] == "json_schema" and chat.seen["schema"] == {"title": "plan_of_research", "type": "object"}
+    assert models.usage == {"calls": 1, "input_tokens": 10, "cached_input_tokens": 7, "output_tokens": 5}
+
+
+def test_other_providers_get_plain_text_prompts():
+    chat = FakeChat(kind="openai-chat")
+    chain_on(chat)[0].invoke({"context": "the case", "task": "do it"})
+    assert chat.seen["messages"][0].content == "the rules\n\nthe case"
+
+
+@pytest.mark.parametrize("chat, message", [(FakeChat(stop="refusal"), "declined"),
+                                           (FakeChat(stop="max_tokens"), "ran out of output room"),
+                                           (FakeChat(parsed={}), "did not return the JSON")])
+def test_a_declined_truncated_or_unparsed_answer_stops_the_run(chat, message):
+    with pytest.raises(LLMError, match=message):
+        chain_on(chat)[0].invoke({"context": "the case", "task": "do it"})

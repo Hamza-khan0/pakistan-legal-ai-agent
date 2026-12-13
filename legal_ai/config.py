@@ -1,14 +1,26 @@
-"""Where the pipeline finds its data and model bundles. Each path can be overridden by an environment variable."""
+"""Where the system finds its data and model bundles. Each path can be overridden by an environment variable or a line in .env."""
 import os
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DATA = REPO / "data"
 
+# .env at the top of the repository holds the API key and names the models. It is not committed.
+# A variable already set in the environment wins over the file.
+ENV_FILE = REPO / ".env"
+try:
+    from dotenv import load_dotenv
+    load_dotenv(ENV_FILE)
+except ImportError:
+    pass
+
 
 def _path(variable, default):
-    value = os.environ.get(variable)
-    return Path(value) if value else default
+    value = (os.environ.get(variable) or "").strip()
+    if not value:
+        return default
+    path = Path(value)
+    return path if path.is_absolute() else REPO / path      # a relative path in .env starts at the repository
 
 
 # The statute catalogue Model 2 and Model 3 were trained on, and the training queries behind the

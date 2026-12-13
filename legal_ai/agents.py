@@ -5,15 +5,16 @@ None may state the law from memory. A legal point must cite an authority in the 
 and quote the words relied on, because the verification stage checks every quotation against the
 authority's text and withholds what it cannot confirm.
 
-    plan(llm, record, found)                 the manager's extra research questions
-    specialists(llm, record, evidence)       research, analysis, strategy, opposing counsel, procedure
-    reconcile(llm, record, evidence, work)   the manager's reconciled positions and research requests
-    draft(llm, record, evidence, positions)  the memo, paragraph by paragraph, with citations
-"""
-from concurrent.futures import ThreadPoolExecutor
+Each agent is a LangChain chain made by `team(models)`. The functions below give an agent its task
+and return its answer; the LangGraph graph in system.py decides when each one runs.
 
+    plan(team, record, found)                 the manager's extra research questions
+    specialist(team, role, record, evidence)  research, analysis, strategy, opposing or procedure
+    reconcile(team, record, evidence, work)   the manager's reconciled positions and research requests
+    draft(team, record, evidence, positions)  the memo, paragraph by paragraph, with citations
+"""
 from .intake import render_record
-from .llm import array, choice, obj, text
+from .llm import agent, array, ask, choice, obj, text
 
 CITATION = obj(authority_id=text("An id from the evidence package, copied exactly."),
                quote=text("The words of that authority relied on, copied exactly from its text."))
@@ -116,7 +117,17 @@ def context(record, evidence=None):
     return "\n".join(parts)
 
 
-def plan(llm, record, found, limit=3):
+def team(models):
+    """Every agent of this stage as a LangChain chain, by name. The manager's two jobs share its model."""
+    return {
+        "plan": agent(models, "manager", "plan of research", RULES, PLAN),
+        **{role: agent(models, role, f"{role} specialist", RULES, FINDINGS) for role in ROLES},
+        "manager": agent(models, "manager", "manager", RULES, POSITIONS),
+        "drafter": agent(models, "drafter", "drafting agent", RULES, DRAFT),
+    }
+
+
+def plan(team, record, found, limit=3):
     """Research questions the manager adds to the ones Model 1 raised. `found` lists those already raised."""
     task = ("You are the manager agent planning the research. The issue-discovery model already raised these "
             "questions:\n" + ("\n".join(f"- {q}" for q in found) or "- none") +
@@ -124,28 +135,20 @@ def plan(llm, record, found, limit=3):
             "first. Include a research track that the client may not have thought of when the facts point to one "
             "(for example, alleged fabrication of a document opens a forgery track beside civil recovery). "
             "Return an empty list if the existing questions cover the case.")
-    return llm.complete("plan of research", RULES, context(record), task, PLAN, effort="medium")["issues"][:limit]
+    return ask(team["plan"], context(record), task)["issues"][:limit]
 
 
-def specialists(llm, record, evidence):
-    """Each specialist's findings and gaps. The first runs alone so the shared context is cached for the rest."""
-    shared = context(record, evidence)
-
-    def run(role):
-        task = (ROLES[role] + "\n\nReport your findings issue by issue, and list the gaps: authority the package "
-                "lacks and facts the record lacks. Leave an issue out if you have nothing reliable to say on it.")
-        return llm.complete(f"{role} specialist", RULES, shared, task, FINDINGS)
-
-    first, *rest = ROLES
-    work = {first: run(first)}
-    with ThreadPoolExecutor(max_workers=len(rest)) as pool:
-        work.update(zip(rest, pool.map(run, rest)))
-    return work
+def specialist(team, role, record, evidence):
+    """One specialist's findings and gaps."""
+    task = (ROLES[role] + "\n\nReport your findings issue by issue, and list the gaps: authority the package "
+            "lacks and facts the record lacks. Leave an issue out if you have nothing reliable to say on it.")
+    return ask(team[role], context(record, evidence), task)
 
 
 def render_work(work):
     lines = []
-    for role, result in work.items():
+    for role in ROLES:                       # a fixed order, whichever specialist finished first
+        result = work[role]
         lines += ["", f"## {role}"]
         for f in result["findings"]:
             cites = "; ".join(f'{c["authority_id"]}: "{c["quote"]}"' for c in f["citations"]) or "no citation"
@@ -157,7 +160,7 @@ def render_work(work):
     return "\n".join(lines)
 
 
-def reconcile(llm, record, evidence, work, may_request=True):
+def reconcile(team, record, evidence, work, may_request=True):
     """The manager's reconciled positions, targeted research requests and questions for the client."""
     task = ("You are the manager agent. The specialists reported:\n" + render_work(work) +
             "\n\nReconcile their findings into one position per issue. Where they disagree, resolve it if the "
@@ -168,7 +171,7 @@ def reconcile(llm, record, evidence, work, may_request=True):
                "position. " if may_request else "Do not request further research: the research rounds are used up. "
                "Leave research_requests empty and record what is missing in depends_on. ")
             + "List the questions to put to the client for the missing facts that matter.")
-    result = llm.complete("manager", RULES, context(record, evidence), task, POSITIONS)
+    result = ask(team["manager"], context(record, evidence), task)
     result["research_requests"] = result["research_requests"][:3] if may_request else []
     return result
 
@@ -183,7 +186,7 @@ def render_positions(reconciled):
     return "\n".join(lines)
 
 
-def draft(llm, record, evidence, reconciled, document="research memo", corrections=None, previous=None):
+def draft(team, record, evidence, reconciled, document="research memo", corrections=None, previous=None):
     """The requested document as cited paragraphs. `corrections` are the verifier's notes on `previous`."""
     task = (f"You are the drafting agent. Write a {document} for the instructing lawyer from the manager's "
             "reconciled positions:\n" + render_positions(reconciled) +
@@ -201,7 +204,7 @@ def draft(llm, record, evidence, reconciled, document="research memo", correctio
                  "quotation or reasoning, replace the point with a caveat, or drop it. Keep the paragraphs that "
                  "passed.\n" + "\n".join(f"- {c}" for c in corrections) +
                  "\n\nPrevious draft:\n" + render_draft(previous))
-    return llm.complete("drafting agent", RULES, context(record, evidence), task, DRAFT)
+    return ask(team["drafter"], context(record, evidence), task)
 
 
 def render_draft(document):

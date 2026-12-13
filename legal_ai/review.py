@@ -94,8 +94,8 @@ def markdown(result):
     tally = result["verification"]["attempts"][-1]
     out += ["---",
             f"*Verification ran {len(result['verification']['attempts'])} time(s); in the last run {tally['passed']} "
-            f"paragraph(s) passed, {tally['qualified']} were qualified and {tally['failed']} failed. Drafted by "
-            f"{result['llm']['model']}. This is a machine-generated research aid: no lawyer has reviewed the models, "
+            f"paragraph(s) passed, {tally['qualified']} were qualified and {tally['failed']} failed. Language model(s): "
+            f"{', '.join(sorted(set(result['llm']['models'].values())))}. This is a machine-generated research aid: no lawyer has reviewed the models, "
             "the labels they were trained on or this report. Check every authority against its source before relying on it.*",
             f"*To record a correction: `python -m legal_ai.review <saved result>.json --kind citation_error --target P1 --note \"...\"`*"]
     return "\n".join(out) + "\n"
