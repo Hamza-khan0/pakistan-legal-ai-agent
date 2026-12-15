@@ -4,6 +4,7 @@ Build the [canonical knowledge index](knowledge.md) first. Use Python 3.11 with 
 
 ```powershell
 python -m legal_ai.knowledge.dense --fetch
+python -m legal_ai.check_hybrid
 python -m legal_ai.evaluate_hybrid --split test --count 140
 ```
 
@@ -15,7 +16,9 @@ The first command explicitly downloads two pinned, SHA-256 checked files from mi
 2. The lexical branch combines FTS5 BM25, statute matches and optional training-only citing context. Dense search compares normalized 256-dimensional static token embeddings over titles and bodies. It interleaves provisions, judgments, pages and similar training cases mapped to cited provisions. The local build contains 53,175 vectors.
 3. A bounded two-hop traversal follows candidate citations and amendment targets in either direction from lexical and vector seeds. Paths retain offsets. Cross-domain queries target alternative families. The adverse search requires counterargument language, including opposite bail outcomes. Each match is a lead for review.
 4. Weighted reciprocal ranks use a denominator of 20 plus rank. Lexical, dense, graph, cross-domain and adverse weights are 1, .85, .70, .35 and .25. At depth 50 the pool protects the first five matches from each of the last two branches. Model 2 reranks the combined candidates. No stance is guaranteed a place in the final package.
-5. Inspect rounds for budgets and channel counts. Package items carry ranks, graph paths, model offsets and a source reference. When passage is an excerpt, complete_text stores the entire indexed unit, which can be a fallback page. Inspect the parent instrument to resolve doubtful boundaries. Model 3 remains advisory.
+5. Inspect rounds for budgets and channel counts. Package items carry ranks, graph paths, model offsets and a source reference. When passage is an excerpt, complete_text stores the entire indexed provision or judgment. For fallback pages it contains the whole parent instrument. In that case provenance.ref identifies the matched page, provenance.complete_ref identifies the instrument and model_window indexes the instrument. This can increase saved report size. Model 3 remains advisory.
+
+The offline acceptance check runs a synthetic Sindh cheque and bail question through the local pipeline. It requires nonempty results from all five branches, validates the evidence contract, and rereads each ranked source from the verified library. It prints the loaded components so you can identify missing checkpoints. It makes no hosted model calls. This checks integration and text fidelity. A lawyer still needs to check legal relevance and whether a detected provision boundary is correct.
 
 ## Held-out benchmark
 

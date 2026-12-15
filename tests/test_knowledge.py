@@ -42,6 +42,17 @@ def kb(tmp_path):
     return Knowledge(path, tmp_path)
 
 
+def test_fallback_page_restores_whole_instrument(kb):
+    ref = "0:page:2"
+    item = dict(authority_id="hit", truncated=True, passage="Provided")
+    info = dict(ref=ref, window=[0, 8], retrieval={})
+    KnowledgeLibrary(None, kb).enrich({"neutral": [item]}, {"hit": info})
+    assert item["provenance"]["complete_ref"] == "0:instrument:"
+    assert item["complete_text"] == kb.show("0:instrument:")["text"]
+    assert item["complete_text"][slice(*item["model_window"])] == item["passage"]
+    assert item["model_window"][0] > 0
+
+
 def test_source_graph(kb):
     assert kb.stats(True)["verified_records"] == 6
     ref = kb.search("489-F", kinds=["section"])[0]["ref"]

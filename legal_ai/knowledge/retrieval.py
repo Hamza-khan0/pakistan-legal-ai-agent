@@ -74,10 +74,23 @@ class KnowledgeLibrary:
                 row = self.store.show(info["ref"])
                 item["model_window"] = info["window"]
                 item["retrieval"] = info["retrieval"]
-                if item["truncated"]:
+                if row["kind"] == "page":
+                    # The model saw a page. Rebase its window to the whole instrument
+                    # so the source viewer and the evidence validator use the same text.
+                    parent, = (edge for edge in self.store.links(info["ref"])
+                               if edge["relation"] == "contains" and not edge["outgoing"])
+                    instrument = self.store.show(parent["ref"])
+                    start, stop = parent["evidence_start"], parent["evidence_stop"]
+                    if instrument["text"][start:stop] != row["text"]:
+                        raise ValueError("Page does not match its parent instrument")
+                    item["complete_text"] = instrument["text"]
+                    item["model_window"] = [start + offset for offset in info["window"]]
+                elif item["truncated"]:
                     item["complete_text"] = row["text"]
                 else:
                     item["passage"] = row["text"]
                 item["provenance"] = {key: row[key] for key in (
                     "ref", "kind", "date", "court", "tier", "jurisdiction", "first", "last", "start", "stop", "status")}
                 item["provenance"]["locators"] = row["metadata"].get("locators", [])
+                if row["kind"] == "page":
+                    item["provenance"]["complete_ref"] = parent["ref"]
