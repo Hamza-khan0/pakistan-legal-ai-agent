@@ -112,6 +112,8 @@ class Passage(Contract):
     document_id: str | None = None
     page_char_start: int | None = Field(default=None, ge=0)
     truncated: bool | None = None
+    provenance: dict | None = None
+    model_window: list[int] | None = None
     include: Probability | None
     facts_unsupported: Probability | None
     facts_support: Literal["established", "not established", "unassessed"]
@@ -146,6 +148,8 @@ def add_evidence(evidence, result, origin):
             source = dict(citation=item.citation, text=item.passage, url=item.url, page=item.page,
                           document_id=item.document_id, page_char_start=item.page_char_start,
                           truncated=item.truncated)
+            if item.provenance:
+                source["provenance"] = item.provenance
             if previous and any(previous[k] != v for k, v in source.items() if k in previous):
                 raise ValueError("Conflicting source for an existing authority ID.")
             source["excluded_only"] = group == "excluded" and (previous is None or previous.get("excluded_only", False))

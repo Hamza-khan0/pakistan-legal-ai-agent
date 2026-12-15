@@ -25,6 +25,7 @@ def _path(variable, default):
 
 # The statute catalogue Model 2 and Model 3 were trained on, and the training queries behind the
 # citing-context ranker.
+KNOWLEDGE = _path("LEGAL_AI_KNOWLEDGE", DATA / "Legal Library Index" / "knowledge.sqlite")
 MODEL2_RELEASE = _path("LEGAL_AI_MODEL2_RELEASE", DATA / "Model 2 Training Data" / "Release 2")
 
 MODEL1_CHECKPOINTS = _path("LEGAL_AI_MODEL1_CHECKPOINTS", REPO / "models" / "model_1" / "Trained Checkpoints" / "bert" / "first-run")

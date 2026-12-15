@@ -175,7 +175,7 @@ class LegalSystem:
         if not hypothesis or hypothesis.lower() in {i["hypothesis"].lower() for i in evidence["issues"]}:
             return False
         issue = Issue(hypothesis=hypothesis, question=(question or hypothesis).strip(), note=origin)
-        return self._add(evidence, self.pipeline.run_issue(record["summary"], issue), origin)
+        return self._add(evidence, self.pipeline.run_issue(record["summary"], issue, record.get("jurisdiction")), origin)
 
     # ------------------------------------------------------------------ nodes: understand the case
     def read_inputs(self, state):

@@ -26,6 +26,8 @@ KINDS = ("missed_issue", "irrelevant_authority", "citation_error", "wrong_analys
 
 def _source(authority):
     where = [f"PDF p. {authority['page']}"] if authority.get("page") else []
+    if source := authority.get("provenance"):
+        where.append(f"Unverified source `{source['ref']}` ({source['jurisdiction']}, {source['date'] or 'undated'})")
     return " · ".join(where + ([authority["url"]] if authority.get("url") else []))
 
 

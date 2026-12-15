@@ -7,6 +7,10 @@ def _pct(p):
 
 def _authority(item):
     where = []
+    if source := item.get("provenance"):
+        where.append(f"`{source['ref']}` ({source['jurisdiction']}, {source['date'] or 'undated'})")
+        if item.get("truncated"):
+            where.append("excerpt only")
     if item.get("page"):
         where.append(f"PDF p. {item['page']}")
     if item.get("url"):

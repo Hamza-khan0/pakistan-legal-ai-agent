@@ -4,6 +4,8 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
+The [Milestone 2 legal library guide](docs/knowledge.md) shows how to build and inspect the independent judgment and statute index, follow citations to their sources and compare available editions.
+
 See the [Milestone 1 engineering guide](docs/stabilization.md) for the evidence and verification contracts, Model 3 export checks, and test commands for a clean checkout.
 
 Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. Models 1, 2 and 3 each have a training notebook, a training release and a first trained run.

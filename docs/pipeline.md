@@ -1,5 +1,7 @@
 # The evidence pipeline (PH-RAG)
 
+When the [independent knowledge index](knowledge.md) is present, search also covers judgments, expanded legislation and source pages. The original twelve-Act catalogue remains the benchmark and fallback.
+
 `legal_ai` runs the **Find evidence with PH-RAG** stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case. The [system guide](system.md) covers the stages around it:
 
 1. **Model 1 · What should we search for?** reads the facts with the client's objective, jurisdiction and procedural stage. It names the areas of law, the implicit issues, possible remedies and missing facts.

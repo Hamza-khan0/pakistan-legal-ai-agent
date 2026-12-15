@@ -100,7 +100,16 @@ class Pipeline:
         except BundleError as error:
             issue_finder = None
             notices.append(f"Model 1 not loaded ({error}); supply the issues with the case.")
-        library = LegalLibrary(embedding_model=embedding_model)
+        if paths.KNOWLEDGE.is_file():
+            from .knowledge.retrieval import KnowledgeLibrary
+            files = ("verification-report.json", "authorities.jsonl", "queries.jsonl", "candidate-pairs.jsonl")
+            legacy = (LegalLibrary(embedding_model=embedding_model)
+                      if all((paths.MODEL2_RELEASE / f).is_file() for f in files) else None)
+            library = KnowledgeLibrary(reranker.tokenizer, legacy=legacy)
+            notices.append("Source boundaries and dates need review. Judgment scoring is outside the statute benchmark.")
+        else:
+            library = LegalLibrary(embedding_model=embedding_model)
+            notices.append("No knowledge index. Searching only the training catalogue.")
         if library.vector_status != "off" and not library.vector_status.startswith("on"):
             notices.append(f"Vector search {library.vector_status}; searching by keywords and citing context.")
         pipeline = cls(library, reranker, gate, issue_finder, **options)
@@ -129,7 +138,7 @@ class Pipeline:
             client_requests += [fact_request(label) for label, _ in report["model1"]["missing_facts"]]
         elif not issues:
             raise ValueError("Model 1 is not loaded, so the case must list its issues.")
-        report["issues"] = [self.run_issue(case.facts, issue) for issue in issues]
+        report["issues"] = [self.run_issue(case.facts, issue, case.jurisdiction) for issue in issues]
         for result in report["issues"]:
             client_requests += result["final"]["open_questions"]
         report["client_requests"] = list(dict.fromkeys(client_requests))
@@ -150,7 +159,7 @@ class Pipeline:
                       "loaded, calibrated thresholds" if self.issue_finder.calibrated else "loaded, thresholds not calibrated",
             "model2": f"loaded, fused with the search order at weight {self.rerank_weight}",
             "gate": self.gate.name if self.follow_gate else self.gate.name + ", advisory",
-            "library": f"{len(self.library.authorities)} provisions of {len(self.library.act_names())} Acts",
+            "library": getattr(self.library, "description", None) or f"{len(self.library.authorities)} provisions of {len(self.library.act_names())} Acts",
             "vectors": self.library.vector_status,
         }
 
@@ -159,16 +168,21 @@ class Pipeline:
         return [(label, round(p, 3)) for label, p in sorted(scores.items(), key=lambda x: -x[1]) if p >= threshold][:limit]
 
     # ------------------------------------------------------------------ issue level
-    def run_issue(self, facts, issue: Issue):
+    def run_issue(self, facts, issue: Issue, jurisdiction=None):
         tokenizer = self.reranker.tokenizer
         # The first search covers the whole library; the catalogue's Acts are only a fallback for a
         # narrower search when Model 3 points to Acts the library does not hold.
         retries, depth, acts, carried = 0, self.candidates, None, []
+        authorities, references = {}, {}
         rounds = []
         while True:
             fitted, omitted = fit_facts(tokenizer, facts, issue.hypothesis, QUERY_LIMIT, focus=issue.question)
             query = " ".join((fitted, issue.hypothesis, issue.question))
-            found = self.library.search(query, k=depth, acts=acts)
+            options = {"jurisdiction": jurisdiction} if hasattr(self.library, "enrich") else {}
+            found = self.library.search(query, k=depth, acts=acts, **options)
+            for authority, reference in found:
+                authorities[authority.id] = authority
+                references[authority.id] = reference
             pool = list(dict.fromkeys([*carried, *(a.id for a, _ in found)]))
             if not pool:
                 ranked = []
@@ -182,10 +196,10 @@ class Pipeline:
                                "candidates": 0, "package": [], "decision": result["decision"],
                                "actions": [result["actions"][0]["text"]], "facts_omitted": len(omitted)})
                 break
-            scored = self.reranker.rerank(fitted, issue.hypothesis, [(i, self.library.by_id[i].text) for i in pool])
+            scored = self.reranker.rerank(fitted, issue.hypothesis, [(i, authorities[i].text) for i in pool])
             by_id = {r["authority_id"]: r for r in scored}
             ranked = [by_id[i] for i in fuse_ranks(pool, [r["authority_id"] for r in scored], self.rerank_weight)]
-            package = [self.library.by_id[r["authority_id"]] for r in ranked[:self.package_size]]
+            package = [authorities[r["authority_id"]] for r in ranked[:self.package_size]]
             result = self.gate.assess(fitted, issue.hypothesis, package, ranked, retries, self.max_retries)
             rounds.append({
                 "round": len(rounds) + 1, "acts": [ACT_NAMES.get(a, a) for a in acts] if acts else "all",
@@ -220,14 +234,16 @@ class Pipeline:
         status = next((STATUS[a["kind"]] for a in result["actions"] if a["kind"] in STATUS), "qualified")
         if not self.follow_gate:
             status = "unchecked"
+        if hasattr(self.library, "enrich"):
+            self.library.enrich(result["package"], references)
         gap = None
         if issue.beyond_library:
             gap = ("This issue usually turns on " + ", ".join(issue.beyond_library) +
-                   ", which the library does not hold yet. Authorities found are limited to the library's Acts.")
+                   ", whose coverage requires manual confirmation.")
         return {
             "issue": asdict(issue), "status": status, "library_gap": gap,
             "facts_used": fitted, "facts_omitted": omitted, "rounds": rounds, "final": result,
-            "model2_top": [{"authority_id": r["authority_id"], "citation": self.library.by_id[r["authority_id"]].citation,
+            "model2_top": [{"authority_id": r["authority_id"], "citation": authorities[r["authority_id"]].citation,
                             "applicability_score": round(r["applicability_score"], 3),
                             "evidence": r["evidence"]} for r in ranked[:self.package_size]],
         }
