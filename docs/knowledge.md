@@ -55,6 +55,8 @@ Coverage expands through indexing existing releases. No new downloads were neede
 
 ## Assistant integration
 
+Milestone 3 replaces the interleaving described below with [five-channel retrieval and fusion](hybrid.md). The final package retains the complete source alongside model excerpts.
+
 The original Model 1 → search → Model 2 → Model 3 flow stays intact. When the index exists, PH-RAG interleaves full-text statute and judgment matches with optional training-catalogue hits mapped back to their source. A Sindh search includes federal material. Narrow retries use Act families. Without the index the pipeline warns and falls back to its previous catalogue. Existing benchmark results apply only to that catalogue.
 
 The models score a contiguous window of up to 370 tokenizer pieces, leaving space within the 384-token limit. The package records its character offsets. Numbered spans up to 8,000 characters are restored for inspection by downstream agents. Longer spans, judgments and pages carry excerpt IDs and a reference for full inspection. Model 3 remains advisory. Score quality for judgments needs lawyer-reviewed evaluation.

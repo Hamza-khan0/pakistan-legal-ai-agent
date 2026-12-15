@@ -11,6 +11,8 @@ def _authority(item):
         where.append(f"`{source['ref']}` ({source['jurisdiction']}, {source['date'] or 'undated'})")
         if item.get("truncated"):
             where.append("excerpt only")
+    if signals := item.get("retrieval"):
+        where.append("matched via " + ", ".join(signals["ranks"]))
     if item.get("page"):
         where.append(f"PDF p. {item['page']}")
     if item.get("url"):

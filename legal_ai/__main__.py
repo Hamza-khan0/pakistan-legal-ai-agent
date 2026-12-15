@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--stage", dest="procedural_stage")
     parser.add_argument("--issue", action="append", default=[], help="a hypothesis to test; repeat for several")
     parser.add_argument("--interactive", action="store_true", help="ask for missing facts instead of stopping")
-    parser.add_argument("--no-vectors", action="store_true", help="search by keywords and citing context only")
+    parser.add_argument("--no-vectors", action="store_true", help="disable embedding search for this run")
     parser.add_argument("--json", type=Path, help="also write the full report as JSON")
     parser.add_argument("--markdown", type=Path, help="write the report here instead of printing it")
     args = parser.parse_args()

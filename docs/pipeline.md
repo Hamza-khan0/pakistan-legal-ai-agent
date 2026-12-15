@@ -46,6 +46,8 @@ Each path can be overridden: `LEGAL_AI_MODEL1`, `LEGAL_AI_MODEL2`, `LEGAL_AI_MOD
 
 ## The library search
 
+The canonical index uses [five-channel PH-RAG](hybrid.md). The following catalogue description and historical scores apply to the fallback search and original benchmarks.
+
 The library is Model 2's statute catalogue: 2,877 provisions of the Constitution, PPC, CrPC, CPC, Qanun-e-Shahadat Order, Income Tax Ordinance 2001, Customs Act, Sales Tax Act, Federal Excise Act, Land Acquisition Act, Negotiable Instruments Act and Transfer of Property Act. Each provision keeps its source PDF and page.
 
 Three channels rank it, and weighted reciprocal rank fusion combines them:

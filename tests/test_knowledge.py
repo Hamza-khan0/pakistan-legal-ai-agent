@@ -59,6 +59,8 @@ def test_source_graph(kb):
     assert link["ref"] == ref
     assert judgment["text"][link["evidence_start"]:link["evidence_stop"]] == "section 489-F PPC"
     assert kb.search("cheque", jurisdictions=["Sindh"])[0]["tier"] == "high"
+    assert kb.search("cheque", require=["dismissed"])[0]["ref"] == "j:judgment:"
+    assert not kb.search("cheque", require=["bail granted"])
     assert not kb.search("cheque", as_of="2010-01-01")
     assert kb.versions("constitution", "2010-01-01")[0]["date"] == "2004-07-31"
     assert any(edge["relation"] == "later_edition_of" and edge["ref"] == "1:instrument:"
@@ -87,3 +89,11 @@ def test_model_window_and_full_evidence(kb, model2_bundle):
     assert section["text"] == kb.show("0:section:489F")["text"]
     assert not section["truncated"]
     assert any(a["provenance"]["kind"] == "judgment" for a in evidence["authorities"].values())
+    assert set(result["rounds"][0]["retrieval"]["hits"]) == {
+        "lexical", "dense", "graph", "cross_domain", "adverse"}
+    items = [item for group in result["final"]["package"].values() for item in group]
+    judgment = next(item for item in items if item["provenance"]["kind"] == "judgment")
+    assert judgment["complete_text"] == kb.show("j:judgment:")["text"]
+    judgment["complete_text"] = "wrong source"
+    with pytest.raises(ValueError, match="Excerpt"):
+        add_evidence(evidence, result, "test")

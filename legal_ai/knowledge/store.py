@@ -36,10 +36,13 @@ class Knowledge:
             raise ValueError("Rebuild the legal knowledge index")
         return closing(con)
 
-    def search(self, query, kinds=(), jurisdictions=(), families=(), as_of=None, limit=10):
+    def search(self, query, kinds=(), jurisdictions=(), families=(), as_of=None, limit=10, require=()):
         terms = expression(query)
         if not terms:
             return []
+        if require:
+            phrases = " OR ".join('"' + phrase.replace('"', '""') + '"' for phrase in require)
+            terms = f"({terms}) AND ({phrases})"
         clauses, args = ["search MATCH ?"], [terms]
         for field, values in (("u.kind", kinds), ("d.jurisdiction", jurisdictions), ("d.family", families)):
             if values:

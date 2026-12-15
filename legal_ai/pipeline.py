@@ -101,11 +101,20 @@ class Pipeline:
             issue_finder = None
             notices.append(f"Model 1 not loaded ({error}); supply the issues with the case.")
         if paths.KNOWLEDGE.is_file():
+            from .knowledge.dense import Dense
             from .knowledge.retrieval import KnowledgeLibrary
+            from .knowledge.store import Knowledge
+            store = Knowledge()
+            dense = None
+            if embedding_model and embedding_model.lower() != "none":
+                try:
+                    dense = Dense(store)
+                except FileNotFoundError:
+                    notices.append("Dense index unavailable. Run python -m legal_ai.knowledge.dense --fetch.")
             files = ("verification-report.json", "authorities.jsonl", "queries.jsonl", "candidate-pairs.jsonl")
-            legacy = (LegalLibrary(embedding_model=embedding_model)
+            legacy = (LegalLibrary(embedding_model="none" if dense else embedding_model)
                       if all((paths.MODEL2_RELEASE / f).is_file() for f in files) else None)
-            library = KnowledgeLibrary(reranker.tokenizer, legacy=legacy)
+            library = KnowledgeLibrary(reranker.tokenizer, store, legacy, dense)
             notices.append("Source boundaries and dates need review. Judgment scoring is outside the statute benchmark.")
         else:
             library = LegalLibrary(embedding_model=embedding_model)
@@ -138,7 +147,8 @@ class Pipeline:
             client_requests += [fact_request(label) for label, _ in report["model1"]["missing_facts"]]
         elif not issues:
             raise ValueError("Model 1 is not loaded, so the case must list its issues.")
-        report["issues"] = [self.run_issue(case.facts, issue, case.jurisdiction) for issue in issues]
+        domains = scores["domains"] if self.issue_finder is not None else {}
+        report["issues"] = [self.run_issue(case.facts, issue, case.jurisdiction, domains) for issue in issues]
         for result in report["issues"]:
             client_requests += result["final"]["open_questions"]
         report["client_requests"] = list(dict.fromkeys(client_requests))
@@ -168,7 +178,7 @@ class Pipeline:
         return [(label, round(p, 3)) for label, p in sorted(scores.items(), key=lambda x: -x[1]) if p >= threshold][:limit]
 
     # ------------------------------------------------------------------ issue level
-    def run_issue(self, facts, issue: Issue, jurisdiction=None):
+    def run_issue(self, facts, issue: Issue, jurisdiction=None, domains=None):
         tokenizer = self.reranker.tokenizer
         # The first search covers the whole library; the catalogue's Acts are only a fallback for a
         # narrower search when Model 3 points to Acts the library does not hold.
@@ -178,7 +188,8 @@ class Pipeline:
         while True:
             fitted, omitted = fit_facts(tokenizer, facts, issue.hypothesis, QUERY_LIMIT, focus=issue.question)
             query = " ".join((fitted, issue.hypothesis, issue.question))
-            options = {"jurisdiction": jurisdiction} if hasattr(self.library, "enrich") else {}
+            options = (dict(jurisdiction=jurisdiction, hypothesis=issue.hypothesis, predictions=domains)
+                       if hasattr(self.library, "enrich") else {})
             found = self.library.search(query, k=depth, acts=acts, **options)
             for authority, reference in found:
                 authorities[authority.id] = authority
@@ -204,6 +215,7 @@ class Pipeline:
             rounds.append({
                 "round": len(rounds) + 1, "acts": [ACT_NAMES.get(a, a) for a in acts] if acts else "all",
                 "depth": depth, "candidates": len(pool), "package": [a.citation for a in package],
+                "retrieval": found[0][1].get("trace", {}) if found else {},
                 "decision": result["decision"], "actions": [a["text"] for a in result["actions"]],
                 "facts_omitted": len(omitted),
             })

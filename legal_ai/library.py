@@ -184,6 +184,7 @@ class LegalLibrary:
         self.by_id = {a.id: a for a in self.authorities}
         self.acts = np.array([a.act for a in self.authorities])
         contexts = citing_contexts(release)
+        self.training_contexts = contexts
         self.channels = {
             "keywords": BM25([a.text for a in self.authorities]).scores,
             "citing_context": BM25([" ".join([a.text, *contexts.get(a.id, [])]) for a in self.authorities]).scores,

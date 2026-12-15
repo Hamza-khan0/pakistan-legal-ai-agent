@@ -114,6 +114,8 @@ class Passage(Contract):
     truncated: bool | None = None
     provenance: dict | None = None
     model_window: list[int] | None = None
+    retrieval: dict | None = None
+    complete_text: str | None = None
     include: Probability | None
     facts_unsupported: Probability | None
     facts_support: Literal["established", "not established", "unassessed"]
@@ -150,6 +152,12 @@ def add_evidence(evidence, result, origin):
                           truncated=item.truncated)
             if item.provenance:
                 source["provenance"] = item.provenance
+            if item.complete_text is not None:
+                if not item.model_window or len(item.model_window) != 2:
+                    raise ValueError("Missing excerpt offsets.")
+                start, stop = item.model_window
+                if not 0 <= start < stop <= len(item.complete_text) or item.complete_text[start:stop] != item.passage:
+                    raise ValueError("Excerpt does not match the source.")
             if previous and any(previous[k] != v for k, v in source.items() if k in previous):
                 raise ValueError("Conflicting source for an existing authority ID.")
             source["excluded_only"] = group == "excluded" and (previous is None or previous.get("excluded_only", False))
