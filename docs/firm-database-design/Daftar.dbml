@@ -1,0 +1,3926 @@
+// DAFTAR  /  Firm CRM  /  logical design only
+// Reference model. No migrations, live routes or database connections.
+// Read README.md and Operations.md for access, lifecycle and transaction invariants.
+Project Daftar {
+  database_type: 'PostgreSQL'
+  Note: 'Design review only. Some operational constraints require application and database enforcement in a later phase.'
+}
+
+// Firm & access | global scope
+Table "firm" {
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "name" text [not null]
+  "short_code" text [not null]
+  "zone" text [not null]
+  "locale" text [not null]
+  "currency" char(3) [not null]
+  "state" text [not null]
+  indexes {
+    "id" [pk]
+    "short_code" [unique]
+  }
+  Note: 'One legal practice. Suspend access centrally without deleting history.'
+}
+
+// Firm & access | global scope
+Table "account" {
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "issuer" text [not null]
+  "external_subject" text [not null]
+  "login_state" text [not null]
+  "mfa_since" timestamptz [null]
+  indexes {
+    "id" [pk]
+    ("issuer", "external_subject") [unique]
+  }
+  Note: 'Login identity only. Keep credentials in a dedicated identity service.'
+}
+
+// Firm & access | firm scope
+Table "office" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "name" text [not null]
+  "city" text [not null]
+  "province" text [not null]
+  "zone" text [not null]
+  "address" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "name") [unique]
+    ("firm_id", "code") [unique]
+  }
+  Note: 'Branch or chamber, including a remote office.'
+}
+
+// Firm & access | firm scope
+Table "member" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "account_id" uuid [not null]
+  "office_id" uuid [null]
+  "display_name" text [not null]
+  "preferred_locale" text [null]
+  "staff_ref" text [not null]
+  "state" text [not null]
+  "joined_at" timestamptz [null]
+  "ended_at" timestamptz [null]
+  "access_epoch" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "account_id") [unique]
+    ("firm_id", "staff_ref") [unique]
+    ("firm_id", "office_id", "state")
+  }
+  Note: 'One account in one firm. Retain inactive seats to preserve attribution.'
+}
+
+// Firm & access | firm scope
+Table "invitation" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "inviter_id" uuid [not null]
+  "role_id" uuid [not null]
+  "contact_cipher" bytea [not null]
+  "token_digest" bytea [not null]
+  "expires_at" timestamptz [not null]
+  "accepted_by_id" uuid [null]
+  "revoked_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "token_digest") [unique]
+  }
+  Note: 'One-use membership invitation with hashed secret and expiry.'
+}
+
+// Firm & access | firm scope
+Table "login_session" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [not null]
+  "digest" bytea [not null]
+  "assured_at" timestamptz [not null]
+  "expires_at" timestamptz [not null]
+  "revoked_at" timestamptz [null]
+  "epoch" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "digest") [unique]
+    ("firm_id", "member_id", "expires_at")
+  }
+  Note: 'Firm-bound session. Rotate on changed privileges and revoke on exit.'
+}
+
+// Firm & access | firm scope
+Table "role" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "label" text [not null]
+  "status" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "code") [unique]
+  }
+  Note: 'Reusable firm permission set such as partner or clerk.'
+}
+
+// Firm & access | global scope
+Table "capability" {
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "description" text [not null]
+  indexes {
+    "id" [pk]
+    "code" [unique]
+  }
+  Note: 'Stable vocabulary such as matter.read, file.export or ledger.post.'
+}
+
+// Firm & access | firm scope
+Table "role_permission" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "role_id" uuid [not null]
+  "capability_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "role_id", "capability_id") [unique]
+  }
+  Note: 'Allowed operations for a role. Unlisted operations are denied.'
+}
+
+// Firm & access | firm scope
+Table "role_term" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [not null]
+  "role_id" uuid [not null]
+  "office_id" uuid [null]
+  "granted_by_id" uuid [not null]
+  "from_at" timestamptz [not null]
+  "until_at" timestamptz [null]
+  "revoked_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "member_id", "from_at")
+    ("firm_id", "role_id", "member_id")
+  }
+  Note: 'Time-bounded firm role or office-specific responsibility.'
+}
+
+// Firm & access | firm scope
+Table "team" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "office_id" uuid [null]
+  "name" text [not null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "name") [unique]
+  }
+  Note: 'A chamber, department or temporary case team.'
+}
+
+// Firm & access | firm scope
+Table "team_term" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "team_id" uuid [not null]
+  "member_id" uuid [not null]
+  "from_at" timestamptz [not null]
+  "until_at" timestamptz [null]
+  "granted_by_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "team_id", "member_id", "from_at") [unique]
+    ("firm_id", "member_id", "until_at")
+  }
+  Note: 'Effective team history. Check the current roster on every use.'
+}
+
+// Firm & access | matter scope
+Table "assignment" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [not null]
+  "duty" text [not null]
+  "appointed_by_id" uuid [not null]
+  "from_at" timestamptz [not null]
+  "until_at" timestamptz [null]
+  "cover_for_id" uuid [null]
+  "reminder_opt_in" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "member_id", "until_at", "matter_id")
+    ("firm_id", "matter_id", "duty", "until_at")
+  }
+  Note: 'Who is responsible for a brief. Duty alone never grants file access.'
+}
+
+// Firm & access | matter scope
+Table "matter_grant" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [null]
+  "team_id" uuid [null]
+  "role_id" uuid [not null]
+  "issued_by_id" uuid [not null]
+  "reason" text [not null]
+  "starts_at" timestamptz [not null]
+  "ends_at" timestamptz [null]
+  "revoked_at" timestamptz [null]
+  "approval_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "member_id", "ends_at", "matter_id")
+    ("firm_id", "team_id", "ends_at", "matter_id")
+    ("firm_id", "matter_id", "revoked_at")
+  }
+  Note: 'Exactly one member or team. The role caps what can be done within this file.'
+}
+
+// Firm & access | matter scope
+Table "wall" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [null]
+  "team_id" uuid [null]
+  "reason_cipher" bytea [not null]
+  "set_by_id" uuid [not null]
+  "starts_at" timestamptz [not null]
+  "ends_at" timestamptz [null]
+  "released_by_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "member_id")
+    ("firm_id", "matter_id", "team_id")
+  }
+  Note: 'Explicit member or team exclusion. Deny wins over every permission including administrative roles.'
+}
+
+// Firm & access | matter scope
+Table "approval" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "operation" text [not null]
+  "request_digest" bytea [not null]
+  "requested_by_id" uuid [not null]
+  "decided_by_id" uuid [null]
+  "decision" text [not null]
+  "decided_at" timestamptz [null]
+  "expires_at" timestamptz [not null]
+  "comment" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "decision")
+  }
+  Note: 'A sensitive request. Requester and named approver must differ. Bind approval to an immutable payload digest.'
+}
+
+// People & client intake | firm scope
+Table "party" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "display_name" text [not null]
+  "name_key" text [not null]
+  "name_local" text [null]
+  "privacy" text [not null]
+  "state" text [not null]
+  "merged_into_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "name_key")
+    ("firm_id", "merged_into_id")
+  }
+  Note: 'Individual, company, public body, estate or other entity. A contact is not automatically a client.'
+}
+
+// People & client intake | firm scope
+Table "party_alias" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "alias" text [not null]
+  "alias_key" text [not null]
+  "script" text [not null]
+  "origin" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "alias_key")
+    ("firm_id", "party_id")
+  }
+  Note: 'Previous spelling, trading name or transliteration. Preserve the supplied script.'
+}
+
+// People & client intake | firm scope
+Table "identifier" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "kind" text [not null]
+  "value_cipher" bytea [not null]
+  "match_hmac" bytea [not null]
+  "key_version" integer [not null]
+  "verified_at" timestamptz [null]
+  "expires_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "kind", "match_hmac")
+    ("firm_id", "party_id", "kind")
+  }
+  Note: 'Private CNIC, registration, passport or NTN. Never index raw identifiers.'
+}
+
+// People & client intake | firm scope
+Table "contact_point" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "kind" text [not null]
+  "label" text [not null]
+  "value_cipher" bytea [not null]
+  "match_hmac" bytea [null]
+  "verified_at" timestamptz [null]
+  "preferred" boolean [not null]
+  "retired_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "party_id", "kind")
+    ("firm_id", "kind", "match_hmac")
+  }
+  Note: 'Phone, email or address with purpose, verification and provenance.'
+}
+
+// People & client intake | firm scope
+Table "relationship" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "subject_id" uuid [not null]
+  "object_id" uuid [not null]
+  "kind" text [not null]
+  "starts_on" date [null]
+  "ends_on" date [null]
+  "evidence_ref" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "subject_id", "kind")
+    ("firm_id", "object_id", "kind")
+  }
+  Note: 'Directional link such as director, guardian, representative or beneficial owner.'
+}
+
+// People & client intake | firm scope
+Table "professional" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "member_id" uuid [null]
+  "designation" text [not null]
+  "council" text [null]
+  "enrolment_no" text [null]
+  "verified_on" date [null]
+  "status" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "party_id")
+    ("firm_id", "member_id")
+    ("firm_id", "council", "enrolment_no")
+  }
+  Note: 'Bar or judicial details. A lawyer can be external without receiving a login.'
+}
+
+// People & client intake | firm scope
+Table "client" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "client_no" text [not null]
+  "partner_id" uuid [not null]
+  "state" text [not null]
+  "since_on" date [not null]
+  "credit_terms_days" integer [null]
+  "preferred_locale" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "party_id") [unique]
+    ("firm_id", "client_no") [unique]
+  }
+  Note: 'Formal client relationship and account number. Supports repeat instructions.'
+}
+
+// People & client intake | firm scope
+Table "enquiry" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "ref" text [not null]
+  "source" text [not null]
+  "prospect_id" uuid [not null]
+  "assigned_to_id" uuid [not null]
+  "referrer_id" uuid [null]
+  "concern_cipher" bytea [not null]
+  "stage" text [not null]
+  "next_contact_at" timestamptz [null]
+  "urgency" text [not null]
+  "preferred_locale" text [null]
+  "received_at" timestamptz [not null]
+  "decision_note" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "ref") [unique]
+    ("firm_id", "assigned_to_id", "stage", "next_contact_at")
+  }
+  Note: 'Restricted lead, walk-in, phone call or referral. Separate declined enquiries from active clients.'
+}
+
+// People & client intake | firm scope
+Table "intake_party" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "enquiry_id" uuid [not null]
+  "party_id" uuid [not null]
+  "role" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "enquiry_id", "party_id", "role") [unique]
+  }
+  Note: 'Prospective clients, opponents and related parties known before opening.'
+}
+
+// People & client intake | firm scope
+Table "consultation" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "enquiry_id" uuid [not null]
+  "member_id" uuid [not null]
+  "starts_at" timestamptz [not null]
+  "ends_at" timestamptz [not null]
+  "channel" text [not null]
+  "outcome_cipher" bytea [null]
+  "next_action_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "member_id", "starts_at")
+    ("firm_id", "enquiry_id")
+  }
+  Note: 'Prospect appointment with a responsible person and follow-up.'
+}
+
+// People & client intake | firm scope
+Table "conflict_check" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "enquiry_id" uuid [null]
+  "matter_id" uuid [null]
+  "requested_by_id" uuid [not null]
+  "subject_set_hash" bytea [not null]
+  "reviewer_id" uuid [null]
+  "status" text [not null]
+  "checked_at" timestamptz [null]
+  "reason_cipher" bytea [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "enquiry_id", "status")
+    ("firm_id", "matter_id", "status")
+  }
+  Note: 'Initial review or recheck on new parties. Require an enquiry or matter, and a reviewer for clearance.'
+}
+
+// People & client intake | firm scope
+Table "conflict_hit" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "check_id" uuid [not null]
+  "subject_id" uuid [not null]
+  "matched_id" uuid [not null]
+  "other_matter_id" uuid [null]
+  "basis" text [not null]
+  "resolution" text [null]
+  "resolved_by_id" uuid [null]
+  "reason_cipher" bytea [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "check_id", "resolution")
+    ("firm_id", "matched_id")
+  }
+  Note: 'Only conflicts officers can inspect the matched identity or other case. False positives retain a reason.'
+}
+
+// People & client intake | firm scope
+Table "identity_check" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "kind" text [not null]
+  "required_basis" text [not null]
+  "assessor_id" uuid [not null]
+  "status" text [not null]
+  "evidence_locator" text [null]
+  "checked_at" timestamptz [null]
+  "review_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "party_id", "kind")
+    ("firm_id", "review_on")
+  }
+  Note: 'Proportionate identity or business due diligence. Evidence stays in a restricted store.'
+}
+
+// People & client intake | firm scope
+Table "communication_choice" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "point_id" uuid [not null]
+  "purpose" text [not null]
+  "decision" text [not null]
+  "evidence_ref" text [not null]
+  "recorded_by_id" uuid [not null]
+  "effective_at" timestamptz [not null]
+  "expires_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "point_id", "purpose", "effective_at")
+  }
+  Note: 'Client contact permissions by purpose. Append grants and withdrawals with evidence.'
+}
+
+// People & client intake | matter scope
+Table "contact_access" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "client_party_id" uuid [not null]
+  "representative_id" uuid [not null]
+  "point_id" uuid [null]
+  "purpose" text [not null]
+  "valid_from" date [not null]
+  "valid_to" date [null]
+  "proof_id" uuid [null]
+  "verified_by_id" uuid [not null]
+  "revoked_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "client_party_id")
+    ("firm_id", "representative_id")
+  }
+  Note: 'Named contact authorised to give instructions or receive updates for a matter client. Verify before release.'
+}
+
+// Central case library | firm scope
+Table "matter" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "file_no" text [not null]
+  "office_id" uuid [not null]
+  "enquiry_id" uuid [null]
+  "title" text [not null]
+  "title_key" text [not null]
+  "practice_area" text [not null]
+  "kind" text [not null]
+  "confidentiality" text [not null]
+  "admission" text [not null]
+  "status" text [not null]
+  "created_by_id" uuid [not null]
+  "responsible_id" uuid [not null]
+  "opened_on" date [null]
+  "closed_on" date [null]
+  "review_on" date [null]
+  "access_epoch" integer [not null]
+  "version" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "file_no") [unique]
+    ("firm_id", "responsible_id", "status")
+    ("firm_id", "office_id", "admission", "created_at")
+    ("firm_id", "title_key")
+  }
+  Note: 'A private instruction. The public-facing number is unique in the firm. The title may itself be confidential.'
+}
+
+// Central case library | matter scope
+Table "admission_event" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "action" text [not null]
+  "actor_id" uuid [not null]
+  "reviewer_id" uuid [null]
+  "note" text [null]
+  "at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "at")
+    ("firm_id", "reviewer_id", "action")
+  }
+  Note: 'Submit, review, return, accept, reassign or reject in the central library. Preserve the decision trail.'
+}
+
+// Central case library | matter scope
+Table "matter_status" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "old_state" text [null]
+  "new_state" text [not null]
+  "reason" text [not null]
+  "changed_by_id" uuid [not null]
+  "at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "at")
+  }
+  Note: 'Open, stay, suspend, resolve, reopen or archive. An appeal can outlive the original case.'
+}
+
+// Central case library | matter scope
+Table "matter_party" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_id" uuid [not null]
+  "client_id" uuid [null]
+  "role" text [not null]
+  "side" text [not null]
+  "starts_on" date [null]
+  "ends_on" date [null]
+  "contact_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "party_id", "matter_id")
+    ("firm_id", "matter_id", "side")
+  }
+  Note: 'Role within the file, side and involvement dates. Client link must point to the same party.'
+}
+
+// Central case library | matter scope
+Table "engagement" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "principal_id" uuid [not null]
+  "version_no" integer [not null]
+  "scope" text [not null]
+  "exclusions" text [null]
+  "signed_on" date [null]
+  "expires_on" date [null]
+  "terms_id" uuid [null]
+  "status" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "principal_id", "version_no") [unique]
+  }
+  Note: 'Signed scope, limits, fee agreement and instruction history per client.'
+}
+
+// Central case library | matter scope
+Table "representation" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "party_role_id" uuid [not null]
+  "counsel_id" uuid [not null]
+  "proceeding_id" uuid [null]
+  "capacity" text [not null]
+  "authority_doc_id" uuid [null]
+  "from_on" date [not null]
+  "until_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "party_role_id")
+    ("firm_id", "counsel_id", "until_on")
+    ("firm_id", "matter_id", "proceeding_id")
+  }
+  Note: 'Counsel for a party by proceeding or file. Include opposing counsel and changes over time.'
+}
+
+// Central case library | matter scope
+Table "brief" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "revision" integer [not null]
+  "summary" text [not null]
+  "preparation" text [null]
+  "safe_summary" text [null]
+  "safe_previous" text [null]
+  "safe_next" text [null]
+  "source_record_id" uuid [null]
+  "for_revision_id" uuid [null]
+  "author_id" uuid [not null]
+  "approved_by_id" uuid [null]
+  "approved_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "revision") [unique]
+  }
+  Note: 'Lawyer-approved summaries for handovers. A separate short safe summary may be approved for an alert.'
+}
+
+// Central case library | matter scope
+Table "matter_link" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "other_matter_id" uuid [not null]
+  "relation" text [not null]
+  "reason" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "other_matter_id", "relation") [unique]
+    ("firm_id", "other_matter_id")
+  }
+  Note: 'Connected instructions, common transactions or split files. Viewing the other end requires its own clearance.'
+}
+
+// Central case library | matter scope
+Table "subject_asset" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "description" text [not null]
+  "district" text [null]
+  "taluka" text [null]
+  "deh" text [null]
+  "survey_ref" text [null]
+  "registration_ref" text [null]
+  "address" text [null]
+  "evidence_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "kind")
+    ("firm_id", "district", "survey_ref")
+  }
+  Note: 'Land, business assets, contracts or disputed property. Keep identifiers as printed.'
+}
+
+// Central case library | matter scope
+Table "undertaking" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "obligor_id" uuid [null]
+  "beneficiary_id" uuid [null]
+  "terms" text [not null]
+  "source_id" uuid [null]
+  "owner_id" uuid [not null]
+  "deadline_id" uuid [null]
+  "status" text [not null]
+  "discharged_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "owner_id", "status")
+    ("firm_id", "matter_id", "status")
+  }
+  Note: 'Undertakings, deal conditions, settlement payments or enforcement obligations.'
+}
+
+// Central case library | matter scope
+Table "resolution" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "outcome" text [not null]
+  "settled_on" date [not null]
+  "source_id" uuid [null]
+  "proceeding_id" uuid [null]
+  "follow_up" text [null]
+  "recorded_by_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "settled_on")
+  }
+  Note: 'Advice delivered, settlement, award, judgment, withdrawal or other disposition.'
+}
+
+// Central case library | firm scope
+Table "tag" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "name" text [not null]
+  "name_key" text [not null]
+  "local_label" text [null]
+  "category" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "category", "name_key") [unique]
+  }
+  Note: 'Controlled labels for matter or document browsing. Synonyms can point to one approved label.'
+}
+
+// Central case library | matter scope
+Table "label_use" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "tag_id" uuid [not null]
+  "document_id" uuid [null]
+  "applied_by_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "tag_id", "matter_id")
+    ("firm_id", "matter_id", "document_id")
+  }
+  Note: 'A tag on the matter, or on a specific document within it.'
+}
+
+// Central case library | matter scope
+Table "milestone" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "label" text [not null]
+  "position" integer [not null]
+  "lead_id" uuid [not null]
+  "state" text [not null]
+  "target_on" date [null]
+  "completed_at" timestamptz [null]
+  "evidence_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "position") [unique]
+    ("firm_id", "lead_id", "state", "target_on")
+  }
+  Note: 'Track a transaction, due diligence, negotiation, signing, registration or closing without opening a court case.'
+}
+
+// Courts & procedure | firm scope
+Table "court" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "name" text [not null]
+  "level" text [not null]
+  "jurisdiction" text [not null]
+  "district" text [not null]
+  "seat" text [not null]
+  "parent_id" uuid [null]
+  "valid_from" date [null]
+  "valid_to" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "code") [unique]
+    ("firm_id", "district", "level")
+  }
+  Note: 'Court or tribunal, registry, seat and territorial context. Support changes in court organisation.'
+}
+
+// Courts & procedure | firm scope
+Table "court_room" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "court_id" uuid [not null]
+  "label" text [not null]
+  "address" text [null]
+  "retired_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "court_id", "label") [unique]
+  }
+  Note: 'Physical or virtual venue. Keep private joining credentials outside public labels.'
+}
+
+// Courts & procedure | firm scope
+Table "case_type" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "court_id" uuid [not null]
+  "code" text [not null]
+  "label" text [not null]
+  "valid_from" date [not null]
+  "valid_to" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "court_id", "code", "valid_from") [unique]
+  }
+  Note: 'Court-specific categories and abbreviations, effective dated.'
+}
+
+// Courts & procedure | matter scope
+Table "proceeding" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "court_id" uuid [not null]
+  "case_type_id" uuid [not null]
+  "caption" text [not null]
+  "instituted_on" date [null]
+  "stage" text [not null]
+  "status" text [not null]
+  "disposed_on" date [null]
+  "disposition" text [null]
+  "version" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "status")
+    ("firm_id", "court_id", "stage")
+  }
+  Note: 'One suit, petition, appeal, execution, arbitration or application within a matter.'
+}
+
+// Courts & procedure | matter scope
+Table "case_number" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "court_id" uuid [not null]
+  "case_type_id" uuid [not null]
+  "scheme" text [not null]
+  "series" text [null]
+  "number_raw" text [not null]
+  "number_key" text [not null]
+  "year" integer [not null]
+  "assigned_on" date [null]
+  "valid_to" date [null]
+  "verified_by_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "court_id", "case_type_id", "year", "number_key")
+    ("firm_id", "matter_id", "proceeding_id")
+  }
+  Note: 'Diary, filing, institution, registered and former number aliases. Court, type, series and year form the search context.'
+}
+
+// Courts & procedure | matter scope
+Table "proceeding_link" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "related_id" uuid [not null]
+  "kind" text [not null]
+  "order_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "related_id", "kind") [unique]
+  }
+  Note: 'Appeals, remands, transfers, tagged cases and executions. From current to related proceeding.'
+}
+
+// Courts & procedure | matter scope
+Table "appearance_party" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "party_role_id" uuid [not null]
+  "position" text [not null]
+  "party_no" text [null]
+  "joined_on" date [null]
+  "left_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "position")
+  }
+  Note: 'Court title, party number and capacity can change on appeal or substitution.'
+}
+
+// Courts & procedure | firm scope
+Table "police_station" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "district" text [not null]
+  "province" text [not null]
+  "station" text [not null]
+  "label_key" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "province", "district", "label_key")
+  }
+  Note: 'Police station and district. Preserve official and local names.'
+}
+
+// Courts & procedure | matter scope
+Table "police_case" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "station_id" uuid [not null]
+  "crime_no" text [not null]
+  "crime_year" integer [not null]
+  "registered_on" date [null]
+  "alleged_sections" text [null]
+  "investigating_officer_id" uuid [null]
+  "fir_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "station_id", "crime_year", "crime_no")
+    ("firm_id", "matter_id")
+  }
+  Note: 'FIR or crime number is distinct from the bail proceeding or trial docket.'
+}
+
+// Courts & procedure | matter scope
+Table "police_link" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "police_case_id" uuid [not null]
+  "proceeding_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "police_case_id", "proceeding_id") [unique]
+    ("firm_id", "matter_id", "proceeding_id")
+  }
+  Note: 'A single FIR may be relevant to several hearings and proceedings.'
+}
+
+// Courts & procedure | matter scope
+Table "filing" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "kind" text [not null]
+  "attempt_no" integer [not null]
+  "previous_id" uuid [null]
+  "filed_by_id" uuid [not null]
+  "submitted_at" timestamptz [null]
+  "receipt_no" text [null]
+  "accepted_at" timestamptz [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "state")
+    ("firm_id", "receipt_no")
+  }
+  Note: 'Submission, resubmission and acceptance by registry. Each attempt has its own receipt.'
+}
+
+// Courts & procedure | matter scope
+Table "filing_item" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "filing_id" uuid [not null]
+  "position" integer [not null]
+  "version_id" uuid [not null]
+  "label" text [not null]
+  "first_page" integer [null]
+  "last_page" integer [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "filing_id", "position") [unique]
+  }
+  Note: 'Ordered bundle including affidavits, annexures, court fee proof and certified copies.'
+}
+
+// Courts & procedure | matter scope
+Table "objection" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "filing_id" uuid [not null]
+  "raised_on" date [not null]
+  "detail" text [not null]
+  "owner_id" uuid [not null]
+  "cure_by_id" uuid [null]
+  "cured_by_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "filing_id")
+    ("firm_id", "owner_id", "state")
+  }
+  Note: 'Registry defect and evidence that it was cured.'
+}
+
+// Courts & procedure | matter scope
+Table "service_attempt" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [null]
+  "recipient_id" uuid [not null]
+  "item_id" uuid [not null]
+  "method" text [not null]
+  "dispatched_at" timestamptz [null]
+  "served_at" timestamptz [null]
+  "status" text [not null]
+  "proof_id" uuid [null]
+  "next_task_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "recipient_id", "status")
+  }
+  Note: 'Track each summons or notice, recipient, method, proof or failed delivery.'
+}
+
+// Courts & procedure | matter scope
+Table "court_order" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "hearing_id" uuid [null]
+  "kind" text [not null]
+  "pronounced_on" date [not null]
+  "signed_on" date [null]
+  "summary" text [not null]
+  "version_id" uuid [null]
+  "first_page" integer [null]
+  "last_page" integer [null]
+  "supersedes_id" uuid [null]
+  "verification" text [not null]
+  "checked_by_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "pronounced_on")
+    ("firm_id", "matter_id", "hearing_id")
+  }
+  Note: 'Oral note, interim order, signed order, judgment, decree. Preserve each separately.'
+}
+
+// Courts & procedure | matter scope
+Table "copy_request" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "order_id" uuid [not null]
+  "requested_by_id" uuid [not null]
+  "receipt_no" text [null]
+  "applied_on" date [not null]
+  "ready_on" date [null]
+  "collected_on" date [null]
+  "copy_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "requested_by_id", "state")
+    ("firm_id", "matter_id", "order_id")
+  }
+  Note: 'Certified copy diary with application, readiness and actual collection dates.'
+}
+
+// Courts & procedure | matter scope
+Table "exhibit" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "label" text [not null]
+  "kind" text [not null]
+  "witness_id" uuid [null]
+  "document_id" uuid [null]
+  "physical_id" uuid [null]
+  "tendered_at_id" uuid [null]
+  "status" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "label")
+  }
+  Note: 'Evidence index with exhibit or mark label and objection history in dated notes.'
+}
+
+// Diary & hearing history | firm scope
+Table "cause_list" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "court_id" uuid [not null]
+  "list_date" date [not null]
+  "kind" text [not null]
+  "edition" text [not null]
+  "source_url" text [null]
+  "snapshot_id" uuid [null]
+  "captured_at" timestamptz [not null]
+  "digest" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "court_id", "list_date", "kind", "edition") [unique]
+  }
+  Note: 'One published edition for a court, date and list type. Never expose private matching results in this directory.'
+}
+
+// Diary & hearing history | matter scope
+Table "listing" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "cause_list_id" uuid [not null]
+  "serial_no" text [not null]
+  "roster_raw" text [not null]
+  "court_room_id" uuid [null]
+  "proceeding_id" uuid [not null]
+  "status" text [not null]
+  "hearing_id" uuid [null]
+  "source_page" integer [null]
+  "checked_by_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id")
+    ("firm_id", "cause_list_id", "serial_no")
+  }
+  Note: 'One matched court list line. Keep supplementary and cancellation notices even after reconciliation.'
+}
+
+// Diary & hearing history | matter scope
+Table "date_proposal" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "hearing_id" uuid [null]
+  "origin" text [not null]
+  "supplied_by_id" uuid [not null]
+  "raw_text" text [not null]
+  "base_time" timestamptz [not null]
+  "zone" text [not null]
+  "locale" text [not null]
+  "possible_dates" jsonb [not null]
+  "parsed_date" date [null]
+  "parsed_time" time [null]
+  "source_id" uuid [null]
+  "source_page" integer [null]
+  "state" text [not null]
+  "confirmed_by_id" uuid [null]
+  "confirmed_at" timestamptz [null]
+  "rule_version" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "state")
+    ("firm_id", "supplied_by_id", "state")
+  }
+  Note: 'Capture the exact instruction or OCR hit, interpretation and open questions. Proposals never dispatch reminders.'
+}
+
+// Diary & hearing history | matter scope
+Table "hearing" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [not null]
+  "previous_id" uuid [null]
+  "current_revision" integer [not null]
+  "purpose" text [not null]
+  "status" text [not null]
+  "version" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "proceeding_id", "status")
+    ("firm_id", "matter_id", "previous_id")
+  }
+  Note: 'Stable business identity for an occurrence. Current revision chosen by a monotonic counter.'
+}
+
+// Diary & hearing history | matter scope
+Table "hearing_revision" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "hearing_id" uuid [not null]
+  "revision" integer [not null]
+  "proposal_id" uuid [null]
+  "listing_id" uuid [null]
+  "order_id" uuid [null]
+  "local_day" date [null]
+  "local_time" time [null]
+  "zone" text [not null]
+  "starts_at" timestamptz [null]
+  "minutes" integer [null]
+  "join_details_cipher" bytea [null]
+  "room_id" uuid [null]
+  "mode" text [not null]
+  "state" text [not null]
+  "source_note" text [not null]
+  "confirmed_by_id" uuid [null]
+  "confirmed_at" timestamptz [null]
+  "replaced_reason" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "hearing_id", "revision") [unique]
+    ("firm_id", "local_day", "state", "hearing_id")
+  }
+  Note: 'Immutable schedule snapshot. Date only is valid. Unknown dates have no clock time or dispatch.'
+}
+
+// Diary & hearing history | matter scope
+Table "bench_seat" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "revision_id" uuid [not null]
+  "judge_id" uuid [not null]
+  "position" integer [not null]
+  "capacity" text [not null]
+  "actual" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "revision_id", "actual", "position") [unique]
+    ("firm_id", "judge_id", "revision_id")
+  }
+  Note: 'One judge on the scheduled or actual bench. Multiple judges and replacements are normal.'
+}
+
+// Diary & hearing history | matter scope
+Table "hearing_duty" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "revision_id" uuid [not null]
+  "assignment_id" uuid [not null]
+  "duty" text [not null]
+  "response" text [not null]
+  "responded_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "revision_id", "assignment_id") [unique]
+    ("firm_id", "assignment_id", "response")
+  }
+  Note: 'Who is expected to attend that revision. Support more than one advocate and substitutes.'
+}
+
+// Diary & hearing history | matter scope
+Table "attendance" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "hearing_id" uuid [not null]
+  "member_id" uuid [null]
+  "professional_id" uuid [null]
+  "party_role_id" uuid [null]
+  "capacity" text [not null]
+  "presence" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "hearing_id")
+  }
+  Note: 'Who actually appeared, including unexpected counsel or witness. Exactly one member, professional or party.'
+}
+
+// Diary & hearing history | matter scope
+Table "hearing_record" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "hearing_id" uuid [not null]
+  "revision" integer [not null]
+  "occurred_on" date [not null]
+  "outcome" text [not null]
+  "what_happened" text [not null]
+  "directions" text [null]
+  "next_plan" text [null]
+  "next_hearing_id" uuid [null]
+  "author_id" uuid [not null]
+  "approved_by_id" uuid [null]
+  "approved_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "hearing_id", "revision") [unique]
+    ("firm_id", "matter_id", "occurred_on")
+  }
+  Note: 'Outcome approved after court. Retain prior versions when correcting notes.'
+}
+
+// Diary & hearing history | firm scope
+Table "holiday" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "court_id" uuid [null]
+  "office_id" uuid [null]
+  "day" date [not null]
+  "reason" text [not null]
+  "source" text [not null]
+  "verified_by_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "court_id", "day")
+    ("firm_id", "office_id", "day")
+  }
+  Note: 'Court or branch calendar exceptions. Recheck notices and do not auto-move court dates.'
+}
+
+// Diary & hearing history | matter scope
+Table "deadline" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "proceeding_id" uuid [null]
+  "kind" text [not null]
+  "trigger_on" date [not null]
+  "basis" text [not null]
+  "order_id" uuid [null]
+  "rule_version" text [null]
+  "calculation" text [null]
+  "due_on" date [null]
+  "due_time" time [null]
+  "zone" text [not null]
+  "owner_id" uuid [not null]
+  "checked_by_id" uuid [null]
+  "checked_at" timestamptz [null]
+  "state" text [not null]
+  "replaces_id" uuid [null]
+  "completion_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "owner_id", "state", "due_on")
+    ("firm_id", "matter_id", "state", "due_on")
+  }
+  Note: 'Separate from hearing reminders. Record the triggering event, proposed calculation and human confirmation.'
+}
+
+// Diary & hearing history | matter scope
+Table "task" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "title" text [not null]
+  "owner_id" uuid [not null]
+  "assigned_by_id" uuid [not null]
+  "hearing_id" uuid [null]
+  "deadline_id" uuid [null]
+  "parent_id" uuid [null]
+  "priority" text [not null]
+  "state" text [not null]
+  "due_at" timestamptz [null]
+  "completed_at" timestamptz [null]
+  "completion_note" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "owner_id", "state", "due_at")
+    ("firm_id", "matter_id", "state")
+  }
+  Note: 'Court preparation, drafting, client calls and follow-up. Keep open work visible even without a hearing.'
+}
+
+// Diary & hearing history | matter scope
+Table "appointment" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "owner_id" uuid [not null]
+  "zone" text [not null]
+  "starts_at" timestamptz [not null]
+  "ends_at" timestamptz [not null]
+  "kind" text [not null]
+  "venue" text [not null]
+  "status" text [not null]
+  "series_key" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "owner_id", "starts_at")
+    ("firm_id", "matter_id", "starts_at")
+  }
+  Note: 'Client meetings, conferences and site visits with one lead. Recurrences materialise as dated rows.'
+}
+
+// Diary & hearing history | matter scope
+Table "meeting_guest" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "appointment_id" uuid [not null]
+  "member_id" uuid [null]
+  "party_role_id" uuid [null]
+  "reply" text [not null]
+  "attended" boolean [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "appointment_id")
+  }
+  Note: 'Invite a staff member or matter party. Record acceptance separately from attendance.'
+}
+
+// Diary & hearing history | firm scope
+Table "absence" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [not null]
+  "starts_at" timestamptz [not null]
+  "ends_at" timestamptz [not null]
+  "deputy_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "member_id", "starts_at")
+  }
+  Note: 'Availability and delegation planning. A deputy still needs an explicit grant.'
+}
+
+// Diary & hearing history | matter scope
+Table "task_dependency" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "task_id" uuid [not null]
+  "prerequisite_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "task_id", "prerequisite_id") [unique]
+  }
+  Note: 'A blocked task awaits another task in the same file. Reject self-links and cycles.'
+}
+
+// Paper files & scanning | firm scope
+Table "batch" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "uploader_id" uuid [not null]
+  "reviewer_id" uuid [null]
+  "intended_matter_id" uuid [null]
+  "channel" text [not null]
+  "received_at" timestamptz [not null]
+  "state" text [not null]
+  "client_key" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "uploader_id", "client_key") [unique]
+    ("firm_id", "reviewer_id", "state")
+  }
+  Note: 'Private intake tray for one drop or scanner session. A firm tray may contain multiple clients and has no general search access.'
+}
+
+// Paper files & scanning | firm scope
+Table "binary_object" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "opaque_key" text [not null]
+  "media_type" text [not null]
+  "byte_count" bigint [not null]
+  "sha256" bytea [not null]
+  "key_reference" text [not null]
+  "security_domain" text [not null]
+  "scan_state" text [not null]
+  "storage_version" text [not null]
+  "received_at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "opaque_key") [unique]
+    ("firm_id", "security_domain", "sha256", "byte_count")
+  }
+  Note: 'Immutable private storage metadata. Reuse only within an authorised security boundary.'
+}
+
+// Paper files & scanning | firm scope
+Table "upload" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "batch_id" uuid [not null]
+  "object_id" uuid [not null]
+  "original_name" text [not null]
+  "declared_type" text [null]
+  "detected_type" text [not null]
+  "page_count" integer [null]
+  "state" text [not null]
+  "duplicate_of_id" uuid [null]
+  "intake_ref" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "batch_id", "intake_ref") [unique]
+    ("firm_id", "object_id")
+  }
+  Note: 'One original filename and byte object per submission. Include reported and detected formats.'
+}
+
+// Paper files & scanning | firm scope
+Table "scan_page" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "upload_id" uuid [not null]
+  "page_no" integer [not null]
+  "printed_label" text [null]
+  "width" integer [not null]
+  "height" integer [not null]
+  "rotation" integer [not null]
+  "quality_flags" jsonb [not null]
+  "render_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "upload_id", "page_no") [unique]
+  }
+  Note: 'Original PDF page or TIFF frame, indexed from one. Preserve blank and unreadable pages.'
+}
+
+// Paper files & scanning | firm scope
+Table "extraction" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "page_id" uuid [not null]
+  "method" text [not null]
+  "engine_version" text [not null]
+  "languages" text [not null]
+  "settings_digest" bytea [not null]
+  "pass_no" integer [not null]
+  "state" text [not null]
+  "raw_text" text [null]
+  "normalized_text" text [null]
+  "boxes_id" uuid [null]
+  "quality" jsonb [not null]
+  "finished_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "page_id", "pass_no") [unique]
+    ("firm_id", "state", "created_at")
+  }
+  Note: 'Per-page native text or local OCR pass, including retries and failed regions. Store generated text separately from original images.'
+}
+
+// Paper files & scanning | firm scope
+Table "document_class" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "category" text [not null]
+  "english" text [not null]
+  "urdu" text [null]
+  "sort_order" integer [not null]
+  "active" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "code") [unique]
+  }
+  Note: 'Configurable Pakistani document vocabulary and display order.'
+}
+
+// Paper files & scanning | firm scope
+Table "classification_rule" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "class_id" uuid [not null]
+  "rule_code" text [not null]
+  "revision" integer [not null]
+  "script" text [not null]
+  "pattern" text [not null]
+  "exclusions" text [null]
+  "priority" integer [not null]
+  "state" text [not null]
+  "test_set_ref" text [not null]
+  "approved_by_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "rule_code", "revision") [unique]
+    ("firm_id", "state", "priority")
+  }
+  Note: 'A testable heading pattern, exclusions and version. No paid inference.'
+}
+
+// Paper files & scanning | firm scope
+Table "segment" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "upload_id" uuid [not null]
+  "first_page" integer [not null]
+  "last_page" integer [not null]
+  "proposed_matter_id" uuid [null]
+  "proposed_class_id" uuid [null]
+  "generation" integer [not null]
+  "status" text [not null]
+  "reason" text [null]
+  "reviewer_id" uuid [null]
+  "decided_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "upload_id", "generation", "first_page")
+    ("firm_id", "reviewer_id", "status")
+  }
+  Note: 'Candidate span within a mixed scan. A multi-upload bundle can be assembled from several segments.'
+}
+
+// Paper files & scanning | firm scope
+Table "field_candidate" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "segment_id" uuid [not null]
+  "extraction_id" uuid [not null]
+  "field_name" text [not null]
+  "raw_value" text [not null]
+  "normalized_value" text [null]
+  "box" jsonb [not null]
+  "rule_id" uuid [null]
+  "score" numeric(14,4) [null]
+  "decision" text [not null]
+  "reviewer_id" uuid [null]
+  "corrected_value" text [null]
+  "reviewed_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "segment_id", "field_name")
+    ("firm_id", "decision", "created_at")
+  }
+  Note: 'Proposed field or label with source coordinates. Keep raw and normalized readings and alternatives.'
+}
+
+// Paper files & scanning | firm scope
+Table "intake_issue" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "upload_id" uuid [not null]
+  "page_id" uuid [null]
+  "segment_id" uuid [null]
+  "reason" text [not null]
+  "priority" text [not null]
+  "assigned_to_id" uuid [null]
+  "state" text [not null]
+  "action_taken" text [null]
+  "closed_by_id" uuid [null]
+  "closed_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "assigned_to_id", "state", "priority")
+    ("firm_id", "upload_id")
+  }
+  Note: 'Human work queue for unreadable pages, mixed files, duplicates, suspect dates and conflicts.'
+}
+
+// Paper files & scanning | matter scope
+Table "document" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "class_id" uuid [not null]
+  "title" text [not null]
+  "proceeding_id" uuid [null]
+  "document_date" date [null]
+  "received_on" date [not null]
+  "state" text [not null]
+  "confidentiality" text [not null]
+  "created_by_id" uuid [not null]
+  "current_version" integer [null]
+  "version" integer [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "class_id", "document_date")
+    ("firm_id", "matter_id", "proceeding_id", "state")
+  }
+  Note: 'One logical item in the approved or provisional matter library. A draft and signed copy are versions.'
+}
+
+// Paper files & scanning | matter scope
+Table "file_version" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "document_id" uuid [not null]
+  "number" integer [not null]
+  "object_id" uuid [not null]
+  "kind" text [not null]
+  "based_on_id" uuid [null]
+  "signed_on" date [null]
+  "submitted_by_id" uuid [not null]
+  "approved_by_id" uuid [null]
+  "approved_at" timestamptz [null]
+  "digest" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "document_id", "number") [unique]
+    ("firm_id", "object_id")
+  }
+  Note: 'Immutable revision or approved derivative. Source originals never change. A redaction requires its own approval.'
+}
+
+// Paper files & scanning | matter scope
+Table "version_page" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "version_id" uuid [not null]
+  "position" integer [not null]
+  "source_page_id" uuid [not null]
+  "extraction_id" uuid [null]
+  "display_label" text [null]
+  "reviewed_text" text [null]
+  "reviewed_by_id" uuid [null]
+  "reviewed_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "version_id", "position") [unique]
+    ("firm_id", "source_page_id")
+  }
+  Note: 'Ordered mapping from logical page back to the source image and accepted text pass. May span uploads.'
+}
+
+// Paper files & scanning | matter scope
+Table "document_relation" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "source_id" uuid [not null]
+  "target_id" uuid [not null]
+  "relation" text [not null]
+  "label" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "source_id", "target_id", "relation") [unique]
+  }
+  Note: 'Annexure, translation, reply to, replacement or redacted counterpart.'
+}
+
+// Paper files & scanning | matter scope
+Table "document_permission" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "document_id" uuid [not null]
+  "member_id" uuid [not null]
+  "issued_by_id" uuid [not null]
+  "can_export" boolean [not null]
+  "expires_at" timestamptz [null]
+  "revoked_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "document_id", "member_id")
+  }
+  Note: 'Additional positive allow list for specially restricted files. Always intersect with matter rights.'
+}
+
+// Paper files & scanning | matter scope
+Table "physical_item" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "barcode" text [not null]
+  "label" text [not null]
+  "document_id" uuid [null]
+  "owner_id" uuid [null]
+  "kind" text [not null]
+  "received_on" date [not null]
+  "condition" text [null]
+  "status" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "barcode") [unique]
+    ("firm_id", "matter_id", "status")
+  }
+  Note: 'Original brief, volume, exhibit, deed or certified copy. Location derives from the last confirmed movement.'
+}
+
+// Paper files & scanning | firm scope
+Table "shelf" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "office_id" uuid [not null]
+  "room" text [not null]
+  "cupboard" text [not null]
+  "shelf" text [not null]
+  "box" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "office_id", "room", "cupboard", "shelf", "box") [unique]
+  }
+  Note: 'Storage coordinates for chambers, record rooms or secure offsite stores.'
+}
+
+// Paper files & scanning | matter scope
+Table "custody_event" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "item_id" uuid [not null]
+  "sequence" integer [not null]
+  "action" text [not null]
+  "from_shelf_id" uuid [null]
+  "to_shelf_id" uuid [null]
+  "holder_id" uuid [null]
+  "external_holder_id" uuid [null]
+  "court_id" uuid [null]
+  "handed_by_id" uuid [not null]
+  "accepted_at" timestamptz [null]
+  "due_back" date [null]
+  "proof_id" uuid [null]
+  "condition" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "item_id", "sequence") [unique]
+    ("firm_id", "holder_id", "due_back")
+  }
+  Note: 'Sequential receipt, move, checkout, handover, court deposit, loss or return. Record who accepted it.'
+}
+
+// Paper files & scanning | matter scope
+Table "search_page" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "page_id" uuid [not null]
+  "token_vector" tsvector [not null]
+  "text_key" text [not null]
+  "script" text [not null]
+  "index_revision" integer [not null]
+  "indexed_at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "page_id") [unique]
+  }
+  Note: 'Rebuildable index of accepted text only. Partition access by matter and document. Never show original mixed scans here.'
+}
+
+// Communication & alerts | matter scope
+Table "interaction" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "channel" text [not null]
+  "direction" text [not null]
+  "author_id" uuid [not null]
+  "contact_id" uuid [null]
+  "occurred_at" timestamptz [not null]
+  "subject" text [not null]
+  "note" text [null]
+  "visibility" text [not null]
+  "follow_up_id" uuid [null]
+  "document_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "occurred_at")
+    ("firm_id", "author_id", "occurred_at")
+  }
+  Note: 'File diary of calls, meetings, letters, email and authorised messages. Record next action and attachments.'
+}
+
+// Communication & alerts | matter scope
+Table "note" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "author_id" uuid [not null]
+  "category" text [not null]
+  "text_body" text [not null]
+  "confidentiality" text [not null]
+  "supersedes_id" uuid [null]
+  "pinned" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "created_at")
+  }
+  Note: 'Internal file note or strategy annotation with immutable corrections.'
+}
+
+// Communication & alerts | firm scope
+Table "endpoint" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "member_id" uuid [not null]
+  "channel" text [not null]
+  "address_cipher" bytea [not null]
+  "destination_hmac" bytea [not null]
+  "verified_at" timestamptz [null]
+  "retired_at" timestamptz [null]
+  "locale" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "member_id", "channel")
+    ("firm_id", "channel", "destination_hmac")
+  }
+  Note: 'Verified staff destination, kept separate from client contacts. Changes require a new endpoint.'
+}
+
+// Communication & alerts | firm scope
+Table "permission_event" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "endpoint_id" uuid [not null]
+  "purpose" text [not null]
+  "sequence" integer [not null]
+  "choice" text [not null]
+  "detail_level" text [not null]
+  "evidence_ref" text [not null]
+  "captured_at" timestamptz [not null]
+  "expires_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "endpoint_id", "purpose", "sequence") [unique]
+  }
+  Note: 'Opt in, withdraw or change notification detail. Append and resolve by sequence per endpoint and purpose.'
+}
+
+// Communication & alerts | firm scope
+Table "reminder_policy" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "revision" integer [not null]
+  "kind" text [not null]
+  "basis" text [not null]
+  "offset_amount" integer [not null]
+  "local_clock" time [null]
+  "zone" text [not null]
+  "channel" text [not null]
+  "detail_level" text [not null]
+  "escalation_minutes" integer [null]
+  "active" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "code", "revision") [unique]
+  }
+  Note: 'Versioned scheduling settings. Calendar-day offsets differ from elapsed hours.'
+}
+
+// Communication & alerts | firm scope
+Table "provider" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "channel" text [not null]
+  "mode" text [not null]
+  "sender_ref" text [null]
+  "disabled_at" timestamptz [null]
+  "secret_locator" text [null]
+  "enabled_by_id" uuid [null]
+  "enabled_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "channel", "mode")
+  }
+  Note: 'Disabled, preview or future production adapter. No secrets, endpoints or active configuration in this design.'
+}
+
+// Communication & alerts | firm scope
+Table "message_template" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "provider_id" uuid [not null]
+  "code" text [not null]
+  "revision" integer [not null]
+  "locale" text [not null]
+  "provider_ref" text [null]
+  "approval_state" text [not null]
+  "field_allowlist" jsonb [not null]
+  "body_pattern" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "provider_id", "code", "revision", "locale") [unique]
+  }
+  Note: 'Version and language tied to the provider. Never assume continuing approval.'
+}
+
+// Communication & alerts | matter scope
+Table "reminder" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "revision_id" uuid [null]
+  "deadline_id" uuid [null]
+  "task_id" uuid [null]
+  "appointment_id" uuid [null]
+  "recipient_id" uuid [not null]
+  "policy_id" uuid [not null]
+  "notice_kind" text [not null]
+  "event_key" text [not null]
+  "due_at" timestamptz [not null]
+  "expires_at" timestamptz [not null]
+  "state" text [not null]
+  "cancelled_reason" text [null]
+  "acknowledged_at" timestamptz [null]
+  "escalated_to_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "event_key") [unique]
+    ("firm_id", "state", "due_at")
+    ("firm_id", "recipient_id", "state", "due_at")
+    ("firm_id", "matter_id", "revision_id")
+  }
+  Note: 'One occurrence, one recipient, one policy. Exactly one revision, deadline, task or appointment. Replacements supersede old rows.'
+}
+
+// Communication & alerts | matter scope
+Table "case_link" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "reminder_id" uuid [not null]
+  "recipient_id" uuid [not null]
+  "token_digest" bytea [not null]
+  "landing" text [not null]
+  "expires_at" timestamptz [not null]
+  "revoked_at" timestamptz [null]
+  "opened_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "token_digest") [unique]
+    ("firm_id", "matter_id", "reminder_id")
+  }
+  Note: 'Opaque pointer to an authenticated case screen. A token alone grants no rights.'
+}
+
+// Communication & alerts | matter scope
+Table "dispatch" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "reminder_id" uuid [not null]
+  "endpoint_id" uuid [null]
+  "permission_id" uuid [null]
+  "template_id" uuid [null]
+  "brief_id" uuid [null]
+  "link_id" uuid [null]
+  "key_hash" bytea [not null]
+  "state" text [not null]
+  "available_at" timestamptz [not null]
+  "lease_until" timestamptz [null]
+  "expected_member_epoch" integer [not null]
+  "expected_matter_epoch" integer [not null]
+  "last_error_code" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "key_hash") [unique]
+    ("firm_id", "state", "available_at")
+    ("firm_id", "matter_id", "reminder_id")
+  }
+  Note: 'Durable send intent. Store approved references, never queue confidential message bodies in plain text.'
+}
+
+// Communication & alerts | matter scope
+Table "delivery_attempt" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "dispatch_id" uuid [not null]
+  "attempt_no" integer [not null]
+  "provider_id" uuid [not null]
+  "provider_message_id" text [null]
+  "payload_digest" bytea [not null]
+  "requested_at" timestamptz [not null]
+  "status" text [not null]
+  "result_at" timestamptz [null]
+  "error_code" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "dispatch_id", "attempt_no") [unique]
+    ("firm_id", "provider_id", "provider_message_id")
+  }
+  Note: 'One send attempt. A timeout can mean unknown delivery. Reconcile before another submission.'
+}
+
+// Communication & alerts | firm scope
+Table "provider_event" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "provider_id" uuid [not null]
+  "dedup_digest" bytea [not null]
+  "external_message_id" text [not null]
+  "event_type" text [not null]
+  "occurred_at" timestamptz [not null]
+  "received_at" timestamptz [not null]
+  "verified" boolean [not null]
+  "attempt_id" uuid [null]
+  "state" text [not null]
+  "payload_digest" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "provider_id", "dedup_digest") [unique]
+    ("firm_id", "provider_id", "external_message_id")
+  }
+  Note: 'Quarantined inbound webhook fact, deduplicated before processing. Link to the delivery only after sender validation.'
+}
+
+// Communication & alerts | matter scope
+Table "reminder_event" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "reminder_id" uuid [not null]
+  "event_kind" text [not null]
+  "actor_id" uuid [null]
+  "occurred_at" timestamptz [not null]
+  "reason_code" text [null]
+  "replacement_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "reminder_id", "occurred_at")
+  }
+  Note: 'Append-only record of cancellations, replacements, acknowledgements and escalation. A delivery receipt alone is not acknowledgement.'
+}
+
+// Fees & client money | matter scope
+Table "fee_term" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "engagement_id" uuid [not null]
+  "basis" text [not null]
+  "label" text [not null]
+  "currency" char(3) [not null]
+  "amount" numeric(19,4) [not null]
+  "cap" numeric(19,4) [null]
+  "effective_on" date [not null]
+  "until_on" date [null]
+  "bill_to_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "engagement_id", "effective_on")
+  }
+  Note: 'Fixed, stage, appearance, hourly or recurring terms in an engagement. Track amendments prospectively.'
+}
+
+// Fees & client money | matter scope
+Table "work_log" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "worker_id" uuid [not null]
+  "day" date [not null]
+  "minutes" integer [not null]
+  "activity" text [not null]
+  "billable" boolean [not null]
+  "term_id" uuid [null]
+  "task_id" uuid [null]
+  "hearing_id" uuid [null]
+  "approved_by_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "worker_id", "day")
+    ("firm_id", "matter_id", "state", "day")
+  }
+  Note: 'Time worked even where the client is billed a fixed fee.'
+}
+
+// Fees & client money | matter scope
+Table "expense" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "supplier_id" uuid [null]
+  "incurred_on" date [not null]
+  "amount" numeric(19,4) [not null]
+  "currency" char(3) [not null]
+  "recoverable" boolean [not null]
+  "proof_id" uuid [null]
+  "approved_by_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "state", "incurred_on")
+  }
+  Note: 'Court fee, stamp, copying, travel, outside counsel or vendor bill.'
+}
+
+// Fees & client money | matter scope
+Table "invoice" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "number" text [not null]
+  "billed_to_id" uuid [not null]
+  "kind" text [not null]
+  "credits_id" uuid [null]
+  "issued_on" date [null]
+  "due_on" date [null]
+  "currency" char(3) [not null]
+  "gross" numeric(19,4) [not null]
+  "status" text [not null]
+  "approved_by_id" uuid [null]
+  "journal_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "number") [unique]
+    ("firm_id", "matter_id", "status", "due_on")
+  }
+  Note: 'One matter and payer per bill or credit note. Consolidate in authorised statements.'
+}
+
+// Fees & client money | matter scope
+Table "invoice_line" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "invoice_id" uuid [not null]
+  "position" integer [not null]
+  "description" text [not null]
+  "work_id" uuid [null]
+  "cost_id" uuid [null]
+  "term_id" uuid [null]
+  "units" numeric(14,4) [not null]
+  "unit_price" numeric(19,4) [not null]
+  "discount" numeric(19,4) [not null]
+  "tax_code" text [null]
+  "tax_amount" numeric(19,4) [not null]
+  "net" numeric(19,4) [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "invoice_id", "position") [unique]
+    ("firm_id", "matter_id", "work_id")
+    ("firm_id", "matter_id", "cost_id")
+  }
+  Note: 'Use one work, cost or milestone source. Preserve the agreed price, tax basis and rounding.'
+}
+
+// Fees & client money | matter scope
+Table "receipt" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "number" text [not null]
+  "payer_id" uuid [not null]
+  "kind" text [not null]
+  "paid_on" date [not null]
+  "channel" text [not null]
+  "reference" text [null]
+  "currency" char(3) [not null]
+  "amount" numeric(19,4) [not null]
+  "status" text [not null]
+  "journal_id" uuid [null]
+  "reverses_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "number") [unique]
+    ("firm_id", "matter_id", "paid_on")
+  }
+  Note: 'Receipt, refund or reversed receipt. Separate payer and client. Use reconciled payment references.'
+}
+
+// Fees & client money | matter scope
+Table "allocation" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "receipt_id" uuid [not null]
+  "invoice_id" uuid [not null]
+  "amount" numeric(19,4) [not null]
+  "withholding" numeric(19,4) [not null]
+  "certificate_id" uuid [null]
+  "reverses_id" uuid [null]
+  "allocated_at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "receipt_id")
+    ("firm_id", "matter_id", "invoice_id")
+  }
+  Note: 'A receipt can settle several bills in the same matter. Reverse with a linked compensating allocation.'
+}
+
+// Fees & client money | firm scope
+Table "ledger_account" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "code" text [not null]
+  "name" text [not null]
+  "book" text [not null]
+  "kind" text [not null]
+  "currency" char(3) [not null]
+  "bank_ref_cipher" bytea [null]
+  "closed_on" date [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "code") [unique]
+  }
+  Note: 'Firm chart of accounts. Client and operating books are separated. Bank details stay encrypted.'
+}
+
+// Fees & client money | firm scope
+Table "journal" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "number" text [not null]
+  "book" text [not null]
+  "currency" char(3) [not null]
+  "effective_on" date [not null]
+  "description" text [not null]
+  "state" text [not null]
+  "prepared_by_id" uuid [not null]
+  "approved_by_id" uuid [null]
+  "posted_at" timestamptz [null]
+  "reverses_id" uuid [null]
+  "source_key" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "number") [unique]
+    ("firm_id", "source_key") [unique]
+    ("firm_id", "book", "effective_on")
+  }
+  Note: 'Balanced voucher, including firm overhead without a matter. Each book and currency must balance separately.'
+}
+
+// Fees & client money | firm scope
+Table "journal_line" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "journal_id" uuid [not null]
+  "position" integer [not null]
+  "account_id" uuid [not null]
+  "direction" text [not null]
+  "amount" numeric(19,4) [not null]
+  "matter_id" uuid [null]
+  "client_id" uuid [null]
+  "counterparty_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "journal_id", "position") [unique]
+    ("firm_id", "account_id", "journal_id")
+    ("firm_id", "matter_id", "client_id")
+  }
+  Note: 'Positive amount in one direction. Client balances require both a matter and a client dimension.'
+}
+
+// Fees & client money | matter scope
+Table "client_movement" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "client_party_id" uuid [not null]
+  "kind" text [not null]
+  "amount" numeric(19,4) [not null]
+  "currency" char(3) [not null]
+  "instruction_id" uuid [not null]
+  "approved_id" uuid [not null]
+  "client_journal_id" uuid [not null]
+  "operating_journal_id" uuid [null]
+  "receipt_id" uuid [null]
+  "state" text [not null]
+  "effective_on" date [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "client_party_id", "effective_on")
+  }
+  Note: 'Deposit, payout, refund or authorised fee transfer. Record a separate operating voucher for a transfer.'
+}
+
+// Fees & client money | firm scope
+Table "bank_entry" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "account_id" uuid [not null]
+  "entry_key" text [not null]
+  "value_on" date [not null]
+  "direction" text [not null]
+  "amount" numeric(19,4) [not null]
+  "narrative_cipher" bytea [not null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "account_id", "entry_key") [unique]
+    ("firm_id", "account_id", "state", "value_on")
+  }
+  Note: 'Imported statement line with unique bank reference or file and row fingerprint.'
+}
+
+// Fees & client money | firm scope
+Table "bank_match" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "entry_id" uuid [not null]
+  "line_id" uuid [not null]
+  "amount" numeric(19,4) [not null]
+  "approved_by_id" uuid [not null]
+  "matched_at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "entry_id", "line_id") [unique]
+  }
+  Note: 'Many-to-many reconciliation of posted lines to statement transactions.'
+}
+
+// Fees & client money | firm scope
+Table "period_close" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "book" text [not null]
+  "starts_on" date [not null]
+  "ends_on" date [not null]
+  "closed_by_id" uuid [not null]
+  "approved_by_id" uuid [not null]
+  "closed_at" timestamptz [not null]
+  "snapshot_digest" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "book", "starts_on") [unique]
+  }
+  Note: 'Approved month-end reconciliation and lock per book.'
+}
+
+// Research & review | matter scope
+Table "conversation" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "opened_by_id" uuid [not null]
+  "title" text [not null]
+  "thread_ref" text [not null]
+  "visibility" text [not null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "thread_ref") [unique]
+    ("firm_id", "matter_id", "created_at")
+  }
+  Note: 'An authorised discussion within a case. Keep the external thread pointer opaque.'
+}
+
+// Research & review | matter scope
+Table "message" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "conversation_id" uuid [not null]
+  "sequence" integer [not null]
+  "sender_id" uuid [null]
+  "kind" text [not null]
+  "body" text [not null]
+  "source_label" text [null]
+  "local_key" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "conversation_id", "sequence") [unique]
+    ("firm_id", "matter_id", "conversation_id", "local_key") [unique]
+  }
+  Note: 'Immutable user, assistant or clarification turn. Sequence is conversation-local.'
+}
+
+// Research & review | matter scope
+Table "research_run" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "conversation_id" uuid [not null]
+  "message_id" uuid [not null]
+  "initiated_by_id" uuid [not null]
+  "snapshot_hash" bytea [not null]
+  "permission_epoch" integer [not null]
+  "model_set" jsonb [not null]
+  "state" text [not null]
+  "started_at" timestamptz [null]
+  "ended_at" timestamptz [null]
+  "checkpoint_ref" text [null]
+  "parent_id" uuid [null]
+  "cost_limit" numeric(19,4) [null]
+  "currency" char(3) [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "conversation_id", "created_at")
+    ("firm_id", "state", "created_at")
+  }
+  Note: 'One graph invocation anchored to a turn. Only explicit research may incur model cost.'
+}
+
+// Research & review | matter scope
+Table "run_input" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "run_id" uuid [not null]
+  "position" integer [not null]
+  "version_id" uuid [null]
+  "message_id" uuid [null]
+  "digest" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "run_id", "position") [unique]
+  }
+  Note: 'Pinned, ordered document versions and instruction turns. Exactly one version or message.'
+}
+
+// Research & review | matter scope
+Table "run_event" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "run_id" uuid [not null]
+  "sequence" integer [not null]
+  "stage" text [not null]
+  "kind" text [not null]
+  "at" timestamptz [not null]
+  "input_tokens" integer [null]
+  "output_tokens" integer [null]
+  "cost" numeric(19,4) [null]
+  "error_code" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "run_id", "sequence") [unique]
+  }
+  Note: 'Replayable progress, usage, pauses and terminal events. Store counts and codes only.'
+}
+
+// Research & review | matter scope
+Table "fact" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "run_id" uuid [not null]
+  "label" text [not null]
+  "statement" text [not null]
+  "status" text [not null]
+  "verified" boolean [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "run_id", "label") [unique]
+  }
+  Note: 'A fact or missing fact with a stable within-run label.'
+}
+
+// Research & review | matter scope
+Table "fact_support" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "fact_id" uuid [not null]
+  "input_id" uuid [not null]
+  "page_no" integer [null]
+  "quote" text [not null]
+  "start_char" integer [null]
+  "end_char" integer [null]
+  "relation" text [not null]
+  "verified" boolean [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "fact_id")
+  }
+  Note: 'A fact may have supporting and conflicting source passages.'
+}
+
+// Research & review | matter scope
+Table "authority_pin" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "run_id" uuid [not null]
+  "source_ref" text [not null]
+  "release_hash" bytea [not null]
+  "text_digest" bytea [not null]
+  "snapshot_id" uuid [null]
+  "locator" text [null]
+  "edition_on" date [null]
+  "status" text [not null]
+  "checked_at" timestamptz [null]
+  "warnings" jsonb [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "run_id", "source_ref") [unique]
+  }
+  Note: 'Reference to a public legal source in a named index release. Never put private evidence in the public catalogue.'
+}
+
+// Research & review | matter scope
+Table "report" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "run_id" uuid [not null]
+  "revision" integer [not null]
+  "base_id" uuid [null]
+  "authored_by_id" uuid [null]
+  "body_object_id" uuid [not null]
+  "body_hash" bytea [not null]
+  "status" text [not null]
+  "issued_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "run_id", "revision") [unique]
+  }
+  Note: 'Generated draft or human revision. Editing creates a new unverified version.'
+}
+
+// Research & review | matter scope
+Table "assertion" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "report_id" uuid [not null]
+  "label" text [not null]
+  "kind" text [not null]
+  "body" text [not null]
+  "verdict" text [not null]
+  "reason" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "report_id", "label") [unique]
+  }
+  Note: 'One independently reviewable report paragraph, including withheld assertions.'
+}
+
+// Research & review | matter scope
+Table "assertion_fact" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "assertion_id" uuid [not null]
+  "fact_id" uuid [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "assertion_id", "fact_id") [unique]
+  }
+  Note: 'Links factual claims to the evidence chain.'
+}
+
+// Research & review | matter scope
+Table "citation" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "assertion_id" uuid [not null]
+  "authority_id" uuid [not null]
+  "quote" text [not null]
+  "from_char" integer [not null]
+  "to_char" integer [not null]
+  "check_result" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "assertion_id")
+    ("firm_id", "matter_id", "authority_id")
+  }
+  Note: 'Quoted words and precise source offsets, decision and reviewer state.'
+}
+
+// Research & review | matter scope
+Table "review_note" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "report_id" uuid [not null]
+  "assertion_id" uuid [null]
+  "citation_id" uuid [null]
+  "reviewer_id" uuid [not null]
+  "kind" text [not null]
+  "note" text [not null]
+  "state" text [not null]
+  "reviewed_at" timestamptz [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "report_id", "reviewed_at")
+  }
+  Note: 'Version-specific critique, correction or approval. An optional assertion or citation narrows the target.'
+}
+
+// Governance & continuity | matter scope
+Table "hold" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "reason" text [not null]
+  "placed_by_id" uuid [not null]
+  "placed_at" timestamptz [not null]
+  "expires_review" date [null]
+  "lifted_by_id" uuid [null]
+  "lifted_at" timestamptz [null]
+  "approval_id" uuid [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "lifted_at")
+  }
+  Note: 'Stop destruction across file versions, checkpoints, derivatives and paper. Dual control on release.'
+}
+
+// Governance & continuity | firm scope
+Table "retention_rule" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "category" text [not null]
+  "jurisdiction" text [not null]
+  "revision" integer [not null]
+  "trigger_event" text [not null]
+  "months" integer [null]
+  "approved_by_id" uuid [not null]
+  "effective_on" date [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "category", "jurisdiction", "revision") [unique]
+  }
+  Note: 'Office policy per record category. Duration and trigger need local approval.'
+}
+
+// Governance & continuity | matter scope
+Table "disposal" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "rule_id" uuid [not null]
+  "manifest_digest" bytea [not null]
+  "manifest_locator" text [not null]
+  "due_on" date [not null]
+  "approval_id" uuid [null]
+  "state" text [not null]
+  "completed_at" timestamptz [null]
+  "evidence_ref" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "state", "due_on")
+    ("firm_id", "matter_id", "state")
+  }
+  Note: 'Proposed disposal manifest. Re-evaluate all holds before execution and record proof.'
+}
+
+// Governance & continuity | matter scope
+Table "export_record" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "actor_id" uuid [not null]
+  "purpose" text [not null]
+  "recipient_id" uuid [null]
+  "approval_id" uuid [null]
+  "artifact_id" uuid [null]
+  "manifest_digest" bytea [not null]
+  "expires_at" timestamptz [null]
+  "revoked_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "created_at")
+  }
+  Note: 'Controlled export manifest and reason. Track recipient and expiry even for a paper copy.'
+}
+
+// Governance & continuity | firm scope
+Table "audit_event" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "actor_id" uuid [null]
+  "service" text [null]
+  "matter_id" uuid [null]
+  "action" text [not null]
+  "target_kind" text [not null]
+  "target_key" text [not null]
+  "request_key" text [not null]
+  "decision" text [not null]
+  "reason_code" text [null]
+  "at" timestamptz [not null]
+  "before_digest" bytea [null]
+  "after_digest" bytea [null]
+  "seal" bytea [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "at")
+    ("firm_id", "actor_id", "at")
+    ("firm_id", "request_key")
+  }
+  Note: 'Append-only access, changes, decisions and denials. Target identifiers are historical values, not live pointers.'
+}
+
+// Governance & continuity | firm scope
+Table "work_item" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "kind" text [not null]
+  "matter_id" uuid [null]
+  "upload_id" uuid [null]
+  "run_id" uuid [null]
+  "dispatch_id" uuid [null]
+  "dedup_key" text [not null]
+  "state" text [not null]
+  "ready_at" timestamptz [not null]
+  "lease_until" timestamptz [null]
+  "attempts" integer [not null]
+  "last_error_code" text [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "dedup_key") [unique]
+    ("firm_id", "state", "ready_at")
+  }
+  Note: 'Durable background job. A typed work reference must be resolved under its original scope with permission rechecks.'
+}
+
+// Governance & continuity | firm scope
+Table "legacy_map" {
+  "firm_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "source_workspace" text [not null]
+  "legacy_kind" text [not null]
+  "source_key" text [not null]
+  "target_kind" text [not null]
+  "target_key" text [not null]
+  "matter_id" uuid [null]
+  "digest" bytea [not null]
+  "verified_by_id" uuid [null]
+  "state" text [not null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "source_workspace", "legacy_kind", "source_key") [unique]
+  }
+  Note: 'Idempotent future import manifest for a firm-approved source workspace. References stay private.'
+}
+
+// Governance & continuity | matter scope
+Table "closure_review" {
+  "firm_id" uuid [not null]
+  "matter_id" uuid [not null]
+  "id" uuid [not null]
+  "created_at" timestamptz [not null]
+  "owner_id" uuid [not null]
+  "checklist" jsonb [not null]
+  "final_statement_id" uuid [null]
+  "residual_work" text [null]
+  "approved_id" uuid [null]
+  "completed_at" timestamptz [null]
+  indexes {
+    ("firm_id", "id") [pk]
+    ("firm_id", "matter_id", "id") [unique]
+    ("firm_id", "matter_id", "completed_at")
+  }
+  Note: 'Do not archive with unassigned open deadlines, unresolved original custody or unexplained client balances.'
+}
+
+// Many-to-one references. Optional relationships use nullable local identifiers.
+Ref: "office"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "member"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "member"."account_id" > "account"."id" [delete: restrict]
+Ref: "member".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "invitation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "invitation".("firm_id", "inviter_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "invitation".("firm_id", "role_id") > "role".("firm_id", "id") [delete: restrict]
+Ref: "invitation".("firm_id", "accepted_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "login_session"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "login_session".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "role"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "role_permission"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "role_permission".("firm_id", "role_id") > "role".("firm_id", "id") [delete: restrict]
+Ref: "role_permission"."capability_id" > "capability"."id" [delete: restrict]
+Ref: "role_term"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "role_term".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "role_term".("firm_id", "role_id") > "role".("firm_id", "id") [delete: restrict]
+Ref: "role_term".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "role_term".("firm_id", "granted_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "team"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "team".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "team_term"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "team_term".("firm_id", "team_id") > "team".("firm_id", "id") [delete: restrict]
+Ref: "team_term".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "team_term".("firm_id", "granted_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "assignment"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "assignment".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "assignment".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "assignment".("firm_id", "appointed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "assignment".("firm_id", "matter_id", "cover_for_id") > "assignment".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "matter_grant"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "matter_grant".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "matter_grant".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter_grant".("firm_id", "team_id") > "team".("firm_id", "id") [delete: restrict]
+Ref: "matter_grant".("firm_id", "role_id") > "role".("firm_id", "id") [delete: restrict]
+Ref: "matter_grant".("firm_id", "issued_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter_grant".("firm_id", "matter_id", "approval_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "wall"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "wall".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "wall".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "wall".("firm_id", "team_id") > "team".("firm_id", "id") [delete: restrict]
+Ref: "wall".("firm_id", "set_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "wall".("firm_id", "released_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "approval"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "approval".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "approval".("firm_id", "requested_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "approval".("firm_id", "decided_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "party"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "party".("firm_id", "merged_into_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "party_alias"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "party_alias".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "identifier"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "identifier".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "contact_point"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "contact_point".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "relationship"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "relationship".("firm_id", "subject_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "relationship".("firm_id", "object_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "professional"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "professional".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "professional".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "client"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "client".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "client".("firm_id", "partner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "enquiry"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "enquiry".("firm_id", "prospect_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "enquiry".("firm_id", "assigned_to_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "enquiry".("firm_id", "referrer_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "intake_party"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "intake_party".("firm_id", "enquiry_id") > "enquiry".("firm_id", "id") [delete: restrict]
+Ref: "intake_party".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "consultation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "consultation".("firm_id", "enquiry_id") > "enquiry".("firm_id", "id") [delete: restrict]
+Ref: "consultation".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "conflict_check"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "conflict_check".("firm_id", "enquiry_id") > "enquiry".("firm_id", "id") [delete: restrict]
+Ref: "conflict_check".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "conflict_check".("firm_id", "requested_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "conflict_check".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "conflict_hit"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "conflict_hit".("firm_id", "check_id") > "conflict_check".("firm_id", "id") [delete: restrict]
+Ref: "conflict_hit".("firm_id", "subject_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "conflict_hit".("firm_id", "matched_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "conflict_hit".("firm_id", "other_matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "conflict_hit".("firm_id", "resolved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "identity_check"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "identity_check".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "identity_check".("firm_id", "assessor_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "communication_choice"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "communication_choice".("firm_id", "point_id") > "contact_point".("firm_id", "id") [delete: restrict]
+Ref: "communication_choice".("firm_id", "recorded_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "contact_access"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "contact_access".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "contact_access".("firm_id", "matter_id", "client_party_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "contact_access".("firm_id", "representative_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "contact_access".("firm_id", "point_id") > "contact_point".("firm_id", "id") [delete: restrict]
+Ref: "contact_access".("firm_id", "matter_id", "proof_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "contact_access".("firm_id", "verified_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "matter".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "matter".("firm_id", "enquiry_id") > "enquiry".("firm_id", "id") [delete: restrict]
+Ref: "matter".("firm_id", "created_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter".("firm_id", "responsible_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "admission_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "admission_event".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "admission_event".("firm_id", "actor_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "admission_event".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter_status"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "matter_status".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "matter_status".("firm_id", "changed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter_party"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "matter_party".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "matter_party".("firm_id", "party_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "matter_party".("firm_id", "client_id") > "client".("firm_id", "id") [delete: restrict]
+Ref: "matter_party".("firm_id", "contact_id") > "contact_point".("firm_id", "id") [delete: restrict]
+Ref: "engagement"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "engagement".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "engagement".("firm_id", "matter_id", "principal_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "engagement".("firm_id", "matter_id", "terms_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "representation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "representation".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "representation".("firm_id", "matter_id", "party_role_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "representation".("firm_id", "counsel_id") > "professional".("firm_id", "id") [delete: restrict]
+Ref: "representation".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "representation".("firm_id", "matter_id", "authority_doc_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "brief"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "brief".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "brief".("firm_id", "matter_id", "source_record_id") > "hearing_record".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "brief".("firm_id", "matter_id", "for_revision_id") > "hearing_revision".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "brief".("firm_id", "author_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "brief".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "matter_link"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "matter_link".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "matter_link".("firm_id", "other_matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "subject_asset"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "subject_asset".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "subject_asset".("firm_id", "matter_id", "evidence_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "undertaking"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "undertaking".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "undertaking".("firm_id", "matter_id", "obligor_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "undertaking".("firm_id", "matter_id", "beneficiary_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "undertaking".("firm_id", "matter_id", "source_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "undertaking".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "undertaking".("firm_id", "matter_id", "deadline_id") > "deadline".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "resolution"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "resolution".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "resolution".("firm_id", "matter_id", "source_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "resolution".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "resolution".("firm_id", "recorded_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "tag"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "label_use"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "label_use".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "label_use".("firm_id", "tag_id") > "tag".("firm_id", "id") [delete: restrict]
+Ref: "label_use".("firm_id", "matter_id", "document_id") > "document".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "label_use".("firm_id", "applied_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "milestone"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "milestone".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "milestone".("firm_id", "lead_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "milestone".("firm_id", "matter_id", "evidence_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "court".("firm_id", "parent_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "court_room"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "court_room".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "case_type"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "case_type".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "proceeding"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "proceeding".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "proceeding".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "proceeding".("firm_id", "case_type_id") > "case_type".("firm_id", "id") [delete: restrict]
+Ref: "case_number"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "case_number".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "case_number".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "case_number".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "case_number".("firm_id", "case_type_id") > "case_type".("firm_id", "id") [delete: restrict]
+Ref: "case_number".("firm_id", "verified_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "proceeding_link"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "proceeding_link".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "proceeding_link".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "proceeding_link".("firm_id", "matter_id", "related_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "proceeding_link".("firm_id", "matter_id", "order_id") > "court_order".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "appearance_party"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "appearance_party".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "appearance_party".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "appearance_party".("firm_id", "matter_id", "party_role_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "police_station"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "police_case"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "police_case".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "police_case".("firm_id", "station_id") > "police_station".("firm_id", "id") [delete: restrict]
+Ref: "police_case".("firm_id", "investigating_officer_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "police_case".("firm_id", "matter_id", "fir_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "police_link"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "police_link".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "police_link".("firm_id", "matter_id", "police_case_id") > "police_case".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "police_link".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "filing"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "filing".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "filing".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "filing".("firm_id", "matter_id", "previous_id") > "filing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "filing".("firm_id", "filed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "filing_item"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "filing_item".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "filing_item".("firm_id", "matter_id", "filing_id") > "filing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "filing_item".("firm_id", "matter_id", "version_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "objection"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "objection".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "objection".("firm_id", "matter_id", "filing_id") > "filing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "objection".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "objection".("firm_id", "matter_id", "cure_by_id") > "deadline".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "objection".("firm_id", "matter_id", "cured_by_id") > "filing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "service_attempt"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id", "recipient_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id", "item_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id", "proof_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "service_attempt".("firm_id", "matter_id", "next_task_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court_order"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "court_order".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "court_order".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court_order".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court_order".("firm_id", "matter_id", "version_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court_order".("firm_id", "matter_id", "supersedes_id") > "court_order".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "court_order".("firm_id", "checked_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "copy_request"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "copy_request".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "copy_request".("firm_id", "matter_id", "order_id") > "court_order".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "copy_request".("firm_id", "requested_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "copy_request".("firm_id", "matter_id", "copy_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "exhibit"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id", "witness_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id", "document_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id", "physical_id") > "physical_item".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "exhibit".("firm_id", "matter_id", "tendered_at_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "cause_list"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "cause_list".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "cause_list".("firm_id", "snapshot_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "listing"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "listing".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "listing".("firm_id", "cause_list_id") > "cause_list".("firm_id", "id") [delete: restrict]
+Ref: "listing".("firm_id", "court_room_id") > "court_room".("firm_id", "id") [delete: restrict]
+Ref: "listing".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "listing".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "listing".("firm_id", "checked_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "date_proposal"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "date_proposal".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "date_proposal".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "date_proposal".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "date_proposal".("firm_id", "supplied_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "date_proposal".("firm_id", "matter_id", "source_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "date_proposal".("firm_id", "confirmed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "hearing"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "hearing".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "hearing".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing".("firm_id", "matter_id", "previous_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_revision"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "hearing_revision".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "matter_id", "proposal_id") > "date_proposal".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "matter_id", "listing_id") > "listing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "matter_id", "order_id") > "court_order".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "room_id") > "court_room".("firm_id", "id") [delete: restrict]
+Ref: "hearing_revision".("firm_id", "confirmed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "bench_seat"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "bench_seat".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "bench_seat".("firm_id", "matter_id", "revision_id") > "hearing_revision".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "bench_seat".("firm_id", "judge_id") > "professional".("firm_id", "id") [delete: restrict]
+Ref: "hearing_duty"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "hearing_duty".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "hearing_duty".("firm_id", "matter_id", "revision_id") > "hearing_revision".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_duty".("firm_id", "matter_id", "assignment_id") > "assignment".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "attendance"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "attendance".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "attendance".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "attendance".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "attendance".("firm_id", "professional_id") > "professional".("firm_id", "id") [delete: restrict]
+Ref: "attendance".("firm_id", "matter_id", "party_role_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_record"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "hearing_record".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "hearing_record".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_record".("firm_id", "matter_id", "next_hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "hearing_record".("firm_id", "author_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "hearing_record".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "holiday"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "holiday".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "holiday".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "holiday".("firm_id", "verified_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "deadline"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "deadline".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "matter_id", "order_id") > "court_order".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "checked_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "matter_id", "replaces_id") > "deadline".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "deadline".("firm_id", "matter_id", "completion_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "task"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "task".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "task".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "task".("firm_id", "assigned_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "task".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "task".("firm_id", "matter_id", "deadline_id") > "deadline".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "task".("firm_id", "matter_id", "parent_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "appointment"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "appointment".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "appointment".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "meeting_guest"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "meeting_guest".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "meeting_guest".("firm_id", "matter_id", "appointment_id") > "appointment".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "meeting_guest".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "meeting_guest".("firm_id", "matter_id", "party_role_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "absence"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "absence".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "absence".("firm_id", "deputy_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "task_dependency"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "task_dependency".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "task_dependency".("firm_id", "matter_id", "task_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "task_dependency".("firm_id", "matter_id", "prerequisite_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "batch"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "batch".("firm_id", "uploader_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "batch".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "batch".("firm_id", "intended_matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "binary_object"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "upload"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "upload".("firm_id", "batch_id") > "batch".("firm_id", "id") [delete: restrict]
+Ref: "upload".("firm_id", "object_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "upload".("firm_id", "duplicate_of_id") > "upload".("firm_id", "id") [delete: restrict]
+Ref: "scan_page"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "scan_page".("firm_id", "upload_id") > "upload".("firm_id", "id") [delete: restrict]
+Ref: "scan_page".("firm_id", "render_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "extraction"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "extraction".("firm_id", "page_id") > "scan_page".("firm_id", "id") [delete: restrict]
+Ref: "extraction".("firm_id", "boxes_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "document_class"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "classification_rule"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "classification_rule".("firm_id", "class_id") > "document_class".("firm_id", "id") [delete: restrict]
+Ref: "classification_rule".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "segment"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "segment".("firm_id", "upload_id") > "upload".("firm_id", "id") [delete: restrict]
+Ref: "segment".("firm_id", "proposed_matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "segment".("firm_id", "proposed_class_id") > "document_class".("firm_id", "id") [delete: restrict]
+Ref: "segment".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "field_candidate"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "field_candidate".("firm_id", "segment_id") > "segment".("firm_id", "id") [delete: restrict]
+Ref: "field_candidate".("firm_id", "extraction_id") > "extraction".("firm_id", "id") [delete: restrict]
+Ref: "field_candidate".("firm_id", "rule_id") > "classification_rule".("firm_id", "id") [delete: restrict]
+Ref: "field_candidate".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "intake_issue"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "intake_issue".("firm_id", "upload_id") > "upload".("firm_id", "id") [delete: restrict]
+Ref: "intake_issue".("firm_id", "page_id") > "scan_page".("firm_id", "id") [delete: restrict]
+Ref: "intake_issue".("firm_id", "segment_id") > "segment".("firm_id", "id") [delete: restrict]
+Ref: "intake_issue".("firm_id", "assigned_to_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "intake_issue".("firm_id", "closed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "document"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "document".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "document".("firm_id", "class_id") > "document_class".("firm_id", "id") [delete: restrict]
+Ref: "document".("firm_id", "matter_id", "proceeding_id") > "proceeding".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "document".("firm_id", "created_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "file_version"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "file_version".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "file_version".("firm_id", "matter_id", "document_id") > "document".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "file_version".("firm_id", "object_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "file_version".("firm_id", "matter_id", "based_on_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "file_version".("firm_id", "submitted_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "file_version".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "version_page"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "version_page".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "version_page".("firm_id", "matter_id", "version_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "version_page".("firm_id", "source_page_id") > "scan_page".("firm_id", "id") [delete: restrict]
+Ref: "version_page".("firm_id", "extraction_id") > "extraction".("firm_id", "id") [delete: restrict]
+Ref: "version_page".("firm_id", "reviewed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "document_relation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "document_relation".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "document_relation".("firm_id", "matter_id", "source_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "document_relation".("firm_id", "matter_id", "target_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "document_permission"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "document_permission".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "document_permission".("firm_id", "matter_id", "document_id") > "document".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "document_permission".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "document_permission".("firm_id", "issued_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "physical_item"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "physical_item".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "physical_item".("firm_id", "matter_id", "document_id") > "document".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "physical_item".("firm_id", "matter_id", "owner_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "shelf"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "shelf".("firm_id", "office_id") > "office".("firm_id", "id") [delete: restrict]
+Ref: "custody_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "custody_event".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "matter_id", "item_id") > "physical_item".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "from_shelf_id") > "shelf".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "to_shelf_id") > "shelf".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "holder_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "matter_id", "external_holder_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "court_id") > "court".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "handed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "custody_event".("firm_id", "matter_id", "proof_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "search_page"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "search_page".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "search_page".("firm_id", "matter_id", "page_id") > "version_page".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "interaction"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "interaction".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "interaction".("firm_id", "author_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "interaction".("firm_id", "matter_id", "contact_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "interaction".("firm_id", "matter_id", "follow_up_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "interaction".("firm_id", "matter_id", "document_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "note"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "note".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "note".("firm_id", "author_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "note".("firm_id", "matter_id", "supersedes_id") > "note".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "endpoint"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "endpoint".("firm_id", "member_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "permission_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "permission_event".("firm_id", "endpoint_id") > "endpoint".("firm_id", "id") [delete: restrict]
+Ref: "reminder_policy"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "provider"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "provider".("firm_id", "enabled_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "message_template"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "message_template".("firm_id", "provider_id") > "provider".("firm_id", "id") [delete: restrict]
+Ref: "reminder"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id", "revision_id") > "hearing_revision".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id", "deadline_id") > "deadline".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id", "task_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id", "appointment_id") > "appointment".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "recipient_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "policy_id") > "reminder_policy".("firm_id", "id") [delete: restrict]
+Ref: "reminder".("firm_id", "matter_id", "escalated_to_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "case_link"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "case_link".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "case_link".("firm_id", "matter_id", "reminder_id") > "reminder".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "case_link".("firm_id", "recipient_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "dispatch"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "dispatch".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "matter_id", "reminder_id") > "reminder".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "endpoint_id") > "endpoint".("firm_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "permission_id") > "permission_event".("firm_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "template_id") > "message_template".("firm_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "matter_id", "brief_id") > "brief".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "dispatch".("firm_id", "matter_id", "link_id") > "case_link".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "delivery_attempt"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "delivery_attempt".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "delivery_attempt".("firm_id", "matter_id", "dispatch_id") > "dispatch".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "delivery_attempt".("firm_id", "provider_id") > "provider".("firm_id", "id") [delete: restrict]
+Ref: "provider_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "provider_event".("firm_id", "provider_id") > "provider".("firm_id", "id") [delete: restrict]
+Ref: "provider_event".("firm_id", "attempt_id") > "delivery_attempt".("firm_id", "id") [delete: restrict]
+Ref: "reminder_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "reminder_event".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "reminder_event".("firm_id", "matter_id", "reminder_id") > "reminder".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "reminder_event".("firm_id", "actor_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "reminder_event".("firm_id", "matter_id", "replacement_id") > "reminder".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "fee_term"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "fee_term".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "fee_term".("firm_id", "matter_id", "engagement_id") > "engagement".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "fee_term".("firm_id", "matter_id", "bill_to_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "work_log"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "work_log".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "work_log".("firm_id", "worker_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "work_log".("firm_id", "matter_id", "term_id") > "fee_term".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "work_log".("firm_id", "matter_id", "task_id") > "task".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "work_log".("firm_id", "matter_id", "hearing_id") > "hearing".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "work_log".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "expense"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "expense".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "expense".("firm_id", "supplier_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "expense".("firm_id", "matter_id", "proof_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "expense".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "invoice"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "invoice".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "invoice".("firm_id", "matter_id", "billed_to_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "invoice".("firm_id", "matter_id", "credits_id") > "invoice".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "invoice".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "invoice".("firm_id", "journal_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "invoice_line"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "invoice_line".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "invoice_line".("firm_id", "matter_id", "invoice_id") > "invoice".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "invoice_line".("firm_id", "matter_id", "work_id") > "work_log".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "invoice_line".("firm_id", "matter_id", "cost_id") > "expense".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "invoice_line".("firm_id", "matter_id", "term_id") > "fee_term".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "receipt"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "receipt".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "receipt".("firm_id", "matter_id", "payer_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "receipt".("firm_id", "journal_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "receipt".("firm_id", "matter_id", "reverses_id") > "receipt".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "allocation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "allocation".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "allocation".("firm_id", "matter_id", "receipt_id") > "receipt".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "allocation".("firm_id", "matter_id", "invoice_id") > "invoice".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "allocation".("firm_id", "matter_id", "certificate_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "allocation".("firm_id", "matter_id", "reverses_id") > "allocation".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "ledger_account"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "journal"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "journal".("firm_id", "prepared_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "journal".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "journal".("firm_id", "reverses_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "journal_line"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "journal_line".("firm_id", "journal_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "journal_line".("firm_id", "account_id") > "ledger_account".("firm_id", "id") [delete: restrict]
+Ref: "journal_line".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "journal_line".("firm_id", "client_id") > "client".("firm_id", "id") [delete: restrict]
+Ref: "journal_line".("firm_id", "counterparty_id") > "party".("firm_id", "id") [delete: restrict]
+Ref: "client_movement"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "client_movement".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "matter_id", "client_party_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "matter_id", "instruction_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "matter_id", "approved_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "client_journal_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "operating_journal_id") > "journal".("firm_id", "id") [delete: restrict]
+Ref: "client_movement".("firm_id", "matter_id", "receipt_id") > "receipt".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "bank_entry"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "bank_entry".("firm_id", "account_id") > "ledger_account".("firm_id", "id") [delete: restrict]
+Ref: "bank_match"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "bank_match".("firm_id", "entry_id") > "bank_entry".("firm_id", "id") [delete: restrict]
+Ref: "bank_match".("firm_id", "line_id") > "journal_line".("firm_id", "id") [delete: restrict]
+Ref: "bank_match".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "period_close"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "period_close".("firm_id", "closed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "period_close".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "conversation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "conversation".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "conversation".("firm_id", "opened_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "message"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "message".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "message".("firm_id", "matter_id", "conversation_id") > "conversation".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "message".("firm_id", "sender_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "research_run"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "research_run".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "research_run".("firm_id", "matter_id", "conversation_id") > "conversation".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "research_run".("firm_id", "matter_id", "message_id") > "message".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "research_run".("firm_id", "initiated_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "research_run".("firm_id", "matter_id", "parent_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "run_input"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "run_input".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "run_input".("firm_id", "matter_id", "run_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "run_input".("firm_id", "matter_id", "version_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "run_input".("firm_id", "matter_id", "message_id") > "message".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "run_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "run_event".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "run_event".("firm_id", "matter_id", "run_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "fact"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "fact".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "fact".("firm_id", "matter_id", "run_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "fact_support"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "fact_support".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "fact_support".("firm_id", "matter_id", "fact_id") > "fact".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "fact_support".("firm_id", "matter_id", "input_id") > "run_input".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "authority_pin"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "authority_pin".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "authority_pin".("firm_id", "matter_id", "run_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "authority_pin".("firm_id", "snapshot_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "report"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "report".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "report".("firm_id", "matter_id", "run_id") > "research_run".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "report".("firm_id", "matter_id", "base_id") > "report".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "report".("firm_id", "authored_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "report".("firm_id", "body_object_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "assertion"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "assertion".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "assertion".("firm_id", "matter_id", "report_id") > "report".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "assertion_fact"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "assertion_fact".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "assertion_fact".("firm_id", "matter_id", "assertion_id") > "assertion".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "assertion_fact".("firm_id", "matter_id", "fact_id") > "fact".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "citation"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "citation".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "citation".("firm_id", "matter_id", "assertion_id") > "assertion".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "citation".("firm_id", "matter_id", "authority_id") > "authority_pin".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "review_note"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "review_note".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "review_note".("firm_id", "matter_id", "report_id") > "report".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "review_note".("firm_id", "matter_id", "assertion_id") > "assertion".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "review_note".("firm_id", "matter_id", "citation_id") > "citation".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "review_note".("firm_id", "reviewer_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "hold"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "hold".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "hold".("firm_id", "placed_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "hold".("firm_id", "lifted_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "hold".("firm_id", "matter_id", "approval_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "retention_rule"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "retention_rule".("firm_id", "approved_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "disposal"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "disposal".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "disposal".("firm_id", "rule_id") > "retention_rule".("firm_id", "id") [delete: restrict]
+Ref: "disposal".("firm_id", "matter_id", "approval_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "export_record"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "export_record".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "export_record".("firm_id", "actor_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "export_record".("firm_id", "matter_id", "recipient_id") > "matter_party".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "export_record".("firm_id", "matter_id", "approval_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "export_record".("firm_id", "artifact_id") > "binary_object".("firm_id", "id") [delete: restrict]
+Ref: "audit_event"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "audit_event".("firm_id", "actor_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "audit_event".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "work_item"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "work_item".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "work_item".("firm_id", "upload_id") > "upload".("firm_id", "id") [delete: restrict]
+Ref: "work_item".("firm_id", "run_id") > "research_run".("firm_id", "id") [delete: restrict]
+Ref: "work_item".("firm_id", "dispatch_id") > "dispatch".("firm_id", "id") [delete: restrict]
+Ref: "legacy_map"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "legacy_map".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "legacy_map".("firm_id", "verified_by_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "closure_review"."firm_id" > "firm"."id" [delete: restrict]
+Ref: "closure_review".("firm_id", "matter_id") > "matter".("firm_id", "id") [delete: restrict]
+Ref: "closure_review".("firm_id", "owner_id") > "member".("firm_id", "id") [delete: restrict]
+Ref: "closure_review".("firm_id", "matter_id", "final_statement_id") > "file_version".("firm_id", "matter_id", "id") [delete: restrict]
+Ref: "closure_review".("firm_id", "matter_id", "approved_id") > "approval".("firm_id", "matter_id", "id") [delete: restrict]
+
+TableGroup area_1 {
+  "firm"
+  "account"
+  "office"
+  "member"
+  "invitation"
+  "login_session"
+  "role"
+  "capability"
+  "role_permission"
+  "role_term"
+  "team"
+  "team_term"
+  "assignment"
+  "matter_grant"
+  "wall"
+  "approval"
+  // Firm & access
+}
+
+TableGroup area_2 {
+  "party"
+  "party_alias"
+  "identifier"
+  "contact_point"
+  "relationship"
+  "professional"
+  "client"
+  "enquiry"
+  "intake_party"
+  "consultation"
+  "conflict_check"
+  "conflict_hit"
+  "identity_check"
+  "communication_choice"
+  "contact_access"
+  // People & client intake
+}
+
+TableGroup area_3 {
+  "matter"
+  "admission_event"
+  "matter_status"
+  "matter_party"
+  "engagement"
+  "representation"
+  "brief"
+  "matter_link"
+  "subject_asset"
+  "undertaking"
+  "resolution"
+  "tag"
+  "label_use"
+  "milestone"
+  // Central case library
+}
+
+TableGroup area_4 {
+  "court"
+  "court_room"
+  "case_type"
+  "proceeding"
+  "case_number"
+  "proceeding_link"
+  "appearance_party"
+  "police_station"
+  "police_case"
+  "police_link"
+  "filing"
+  "filing_item"
+  "objection"
+  "service_attempt"
+  "court_order"
+  "copy_request"
+  "exhibit"
+  // Courts & procedure
+}
+
+TableGroup area_5 {
+  "cause_list"
+  "listing"
+  "date_proposal"
+  "hearing"
+  "hearing_revision"
+  "bench_seat"
+  "hearing_duty"
+  "attendance"
+  "hearing_record"
+  "holiday"
+  "deadline"
+  "task"
+  "appointment"
+  "meeting_guest"
+  "absence"
+  "task_dependency"
+  // Diary & hearing history
+}
+
+TableGroup area_6 {
+  "batch"
+  "binary_object"
+  "upload"
+  "scan_page"
+  "extraction"
+  "document_class"
+  "classification_rule"
+  "segment"
+  "field_candidate"
+  "intake_issue"
+  "document"
+  "file_version"
+  "version_page"
+  "document_relation"
+  "document_permission"
+  "physical_item"
+  "shelf"
+  "custody_event"
+  "search_page"
+  // Paper files & scanning
+}
+
+TableGroup area_7 {
+  "interaction"
+  "note"
+  "endpoint"
+  "permission_event"
+  "reminder_policy"
+  "provider"
+  "message_template"
+  "reminder"
+  "case_link"
+  "dispatch"
+  "delivery_attempt"
+  "provider_event"
+  "reminder_event"
+  // Communication & alerts
+}
+
+TableGroup area_8 {
+  "fee_term"
+  "work_log"
+  "expense"
+  "invoice"
+  "invoice_line"
+  "receipt"
+  "allocation"
+  "ledger_account"
+  "journal"
+  "journal_line"
+  "client_movement"
+  "bank_entry"
+  "bank_match"
+  "period_close"
+  // Fees & client money
+}
+
+TableGroup area_9 {
+  "conversation"
+  "message"
+  "research_run"
+  "run_input"
+  "run_event"
+  "fact"
+  "fact_support"
+  "authority_pin"
+  "report"
+  "assertion"
+  "assertion_fact"
+  "citation"
+  "review_note"
+  // Research & review
+}
+
+TableGroup area_10 {
+  "hold"
+  "retention_rule"
+  "disposal"
+  "export_record"
+  "audit_event"
+  "work_item"
+  "legacy_map"
+  "closure_review"
+  // Governance & continuity
+}
