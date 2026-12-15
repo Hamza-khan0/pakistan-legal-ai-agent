@@ -17,3 +17,8 @@ pytesseract>=0.3.10   # scanned pages; also needs the Tesseract OCR program
 pillow>=10
 # Optional, for meaning-based search:
 sentence-transformers>=3.0
+
+fastapi>=0.116
+uvicorn>=0.35
+python-multipart>=0.0.20
+httpx>=0.28

@@ -4,6 +4,10 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
+Open the [Daftar application guide](docs/workspace.md) for the local FastAPI and React workspace, account setup, case management and browser tests.
+
+The [Milestone 3 PH-RAG guide](docs/hybrid.md) covers the five retrieval channels, local vector setup, candidate fusion, full-source inspection and held-out measurements.
+
 The [Milestone 2 legal library guide](docs/knowledge.md) shows how to build and inspect the independent judgment and statute index, follow citations to their sources and compare available editions.
 
 See the [Milestone 1 engineering guide](docs/stabilization.md) for the evidence and verification contracts, Model 3 export checks, and test commands for a clean checkout.

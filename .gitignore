@@ -17,3 +17,7 @@ node_modules/
 .pytest_cache/
 /data/Lawyer Feedback/
 /data/Case Runs/
+
+/web/dist/
+/web/test-results/
+/web/playwright-report/
