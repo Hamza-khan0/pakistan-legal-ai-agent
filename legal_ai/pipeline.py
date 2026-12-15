@@ -89,7 +89,7 @@ class Pipeline:
             reranker = Reranker(model2)
         except BundleError as error:
             raise BundleError(f"{error}. Model 2 is required: copy its Inference folder from Drive "
-                              "(Model 2 → Training Checkpoints → bert-release2 → Inference) or set LEGAL_AI_MODEL2.") from None
+                              "(Model 2 → Training Checkpoints → bert-release3 → Inference) or set LEGAL_AI_MODEL2.") from None
         try:
             gate = SufficiencyGate(model3)
         except BundleError as error:
@@ -170,6 +170,18 @@ class Pipeline:
             query = " ".join((fitted, issue.hypothesis, issue.question))
             found = self.library.search(query, k=depth, acts=acts)
             pool = list(dict.fromkeys([*carried, *(a.id for a, _ in found)]))
+            if not pool:
+                ranked = []
+                result = {
+                    "gate": "No candidates", "decision": "missing_authority", "probabilities": {},
+                    "package": {"supporting": [], "adverse": [], "neutral": [], "excluded": []},
+                    "actions": [{"kind": "qualify", "text": "No matching authority in this search."}],
+                    "search_in": [], "facts_unsupported": [], "open_questions": [], "retries_used": retries,
+                }
+                rounds.append({"round": len(rounds) + 1, "acts": acts or "all", "depth": depth,
+                               "candidates": 0, "package": [], "decision": result["decision"],
+                               "actions": [result["actions"][0]["text"]], "facts_omitted": len(omitted)})
+                break
             scored = self.reranker.rerank(fitted, issue.hypothesis, [(i, self.library.by_id[i].text) for i in pool])
             by_id = {r["authority_id"]: r for r in scored}
             ranked = [by_id[i] for i in fuse_ranks(pool, [r["authority_id"] for r in scored], self.rerank_weight)]
@@ -215,7 +227,7 @@ class Pipeline:
         return {
             "issue": asdict(issue), "status": status, "library_gap": gap,
             "facts_used": fitted, "facts_omitted": omitted, "rounds": rounds, "final": result,
-            "model2_top": [{"citation": self.library.by_id[r["authority_id"]].citation,
+            "model2_top": [{"authority_id": r["authority_id"], "citation": self.library.by_id[r["authority_id"]].citation,
                             "applicability_score": round(r["applicability_score"], 3),
                             "evidence": r["evidence"]} for r in ranked[:self.package_size]],
         }

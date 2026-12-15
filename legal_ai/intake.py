@@ -11,6 +11,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .contracts import CaseRecord, index_ids
 from .llm import agent, array, ask, choice, obj, text
 
 FACT_STATUSES = ("documented", "alleged", "disputed", "missing")
@@ -54,7 +55,11 @@ def read_inputs(files=(), text=None):
     pages = []
     if text and text.strip():
         pages.append(SourcePage("statement", 1, text.strip()))
+    filenames = set()
     for path in map(Path, files):
+        if path.name.casefold() in filenames:
+            raise ValueError(f"Duplicate source filename {path.name}. Give each document a distinct name.")
+        filenames.add(path.name.casefold())
         kind = path.suffix.lower()
         if kind == ".pdf":
             pages += _pdf(path)
@@ -133,13 +138,21 @@ def build_case_record(recorder, pages, objective=None, jurisdiction=None, proced
                                                       ("Procedural stage", procedural_stage)) if value]
     task = ("Build the case record from the inputs above."
             + (" The user also stated:\n" + "\n".join(given) + "\nUse these as given." if given else ""))
-    record = ask(recorder, "INPUTS\n\n" + render_pages(pages), task)
     by_page = {(p.source, p.page): p.text for p in pages}
+    if len(by_page) != len(pages):
+        raise ValueError("Ambiguous source page reference.")
+    reply = ask(recorder, "INPUTS\n\n" + render_pages(pages), task)
+    record = CaseRecord.model_validate(reply).model_dump()
+    facts = index_ids(record["facts"], "fact")
+    for event in record["timeline"]:
+        if set(event["fact_ids"]) - facts.keys():
+            raise ValueError("Timeline references an unknown fact.")
     for fact in record["facts"]:
         if fact["status"] == "missing":
             fact["source_verified"] = None
         else:
-            fact["source_verified"] = quoted_in(fact["quote"], by_page.get((fact["source"], fact["page"]), ""))
+            key = (fact["source"], fact["page"])
+            fact["source_verified"] = key in by_page and quoted_in(fact["quote"], by_page[key])
     record["objective"] = objective or record["objective"]
     record["jurisdiction"] = jurisdiction or record["jurisdiction"]
     record["procedural_stage"] = procedural_stage or record["procedural_stage"]

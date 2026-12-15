@@ -50,12 +50,12 @@ from langgraph.types import Command, interrupt
 
 from . import agents, events
 from . import config as paths
+from .contracts import add_evidence
 from .intake import SourcePage, build_case_record, read_inputs, recorder
 from .issues import Issue
 from .pipeline import Case
 from .verify import release, verifier, verify
 
-PARTS = ("supporting", "adverse", "neutral", "excluded")
 SPECIALISTS = {role: f"{role}{events.SPECIALIST}" for role in agents.ROLES}
 # What a restart of the analysis clears: the loop counters and the last verification.
 FRESH = {"rounds": 0, "attempts": None, "corrections": None, "searches": [], "instruction": None}
@@ -167,18 +167,7 @@ class LegalSystem:
     # ------------------------------------------------------------------ evidence helpers
     def _add(self, evidence, result, origin):
         """Add one issue's pipeline result to the evidence package. Returns whether it brought new authorities."""
-        items = [i for part in PARTS for i in result["final"]["package"][part]]
-        new = [i for i in items if i["authority_id"] not in evidence["authorities"]]
-        for i in new:
-            evidence["authorities"][i["authority_id"]] = {"citation": i["citation"], "text": i["passage"],
-                                                          "url": i.get("url"), "page": i.get("page")}
-        evidence["issues"].append({
-            "question": result["issue"]["question"], "hypothesis": result["issue"]["hypothesis"], "origin": origin,
-            "status": result["status"], "library_gap": result["library_gap"],
-            "authorities": [i["authority_id"] for i in items],
-            "rounds": [{k: r[k] for k in ("round", "acts", "candidates", "decision")} for r in result["rounds"]],
-        })
-        return bool(new)
+        return add_evidence(evidence, result, origin)
 
     def _search(self, evidence, record, hypothesis, question, origin):
         """Research one more claim, unless it is empty or already in the package."""
@@ -336,7 +325,7 @@ class LegalSystem:
         kind = asked["kind"]
         update = {"message": None, "route": kind, "reply": asked["reply"]}
         if kind == "new_fact" and asked["fact"].strip():
-            update.update(FRESH, pages=self._with_page(state, "lawyer's message", asked["fact"].strip()))
+            update.update(FRESH, pages=self._with_page(state, "lawyer's message", message))
         elif kind == "new_question" and asked["hypothesis"].strip():
             evidence = copy.deepcopy(state["evidence"])
             self._search(evidence, state["record"], asked["hypothesis"], asked["question"], "lawyer's follow-up")

@@ -35,7 +35,7 @@ report = pipeline.run(Case(facts="...", objective="...", jurisdiction="Punjab"))
 | Component | Where it looks | Status |
 |---|---|---|
 | Model 1 | `models/model_1/Trained Checkpoints/bert/first-run/Inference` | Run `python -m legal_ai.models.model1` once to export the newest verified training checkpoint, then `python -m tools.model1_calibration.recalibrate` to refit its output layers and set its thresholds. |
-| Model 2 | `models/model_2/Training Checkpoints/bert-release2/Inference` | **Required.** Copy the folder from **My Drive → Pakistan Legal AI → Model 2 → Training Checkpoints → bert-release2 → Inference**. |
+| Model 2 | `models/model_2/Training Checkpoints/bert-release3/Inference` | **Required.** Copy the folder from **My Drive → Pakistan Legal AI → Model 2 → Training Checkpoints → bert-release3 → Inference**. |
 | Model 3 | `models/model_3/Training Checkpoints/bert-release1/Inference` | Copy it from Drive. Without it a stand-in packages the top six as **unchecked**. With it, the gate is advisory until it passes the check below. |
 | Library | `data/Model 2 Training Data/Release 2` | The 2,877 statute provisions Models 2 and 3 were trained on. |
 | Vectors | the local Hugging Face cache | Optional. See below. |
@@ -90,19 +90,17 @@ Domains, remedies and missing facts improve the same way (top label correct 0.76
 
 The refit changes `model.safetensors` in the bundle and keeps the original layers beside it in `heads-as-trained.safetensors`, so the tool can be rerun. The notebook now trains this way from the start (run ID `second-run`): unassessed labels count as negatives at weight 0.1, and the run exports an `Inference` bundle with calibrated thresholds.
 
-### Model 2 helps only when combined with the search order
+### Model 2 helps when combined with the search order
 
-`python -m legal_ai.evaluate_rerank` gives Model 2 the search's top 50 for each held-out court-citation query and counts how many of the provisions the court cited reach the package of six.
+`python -m legal_ai.evaluate_rerank` gives Model 2 the search's top 50 for each held-out court-citation query and counts how many of the provisions the court cited reach the package of six. The figures are for the Release 3 model (`bert-release3`), with the Release 2 model it replaced in brackets.
 
 | Order of the top 50 | Validation recall@6 | Any cited provision in the six | Test recall@6 | Any cited provision in the six |
 |---|---:|---:|---:|---:|
 | Search order | 0.267 | 0.503 | 0.241 | 0.457 |
-| Model 2 alone | 0.185 | 0.377 | 0.187 | 0.314 |
-| Combined (used) | 0.308 | 0.585 | 0.262 | 0.471 |
+| Model 2 alone | 0.230 (0.185) | 0.459 (0.377) | 0.223 (0.187) | 0.436 (0.314) |
+| Combined (used) | 0.325 (0.308) | 0.585 (0.585) | 0.280 (0.262) | 0.514 (0.471) |
 
-Model 2 alone orders the candidates worse than the search that found them. Its training lists (Release 2) hold three keyword matches and three popular provisions as wrong answers, which are much easier to reject than the search's own near-misses. The pipeline therefore adds the two ranks: `1/(20 + search rank) + 0.5/(20 + Model 2 rank)`. The weight was chosen on validation. On validation the gain over the search order is 0.040 (95% interval 0.013 to 0.070); on test it is 0.021 (−0.011 to 0.055), so the gain there is not established.
-
-[Release 3](data/model-2-training.md) adds each query's six best uncited search results as wrong answers, so a retrained Model 2 learns the comparison it faces in the pipeline. After retraining, set `LEGAL_AI_MODEL2` to the new bundle and rerun `evaluate_rerank`: Model 2 alone should beat the search order before it is trusted with more weight.
+Release 3 added each query's six best uncited search results as wrong answers, so the model trained on the comparison it faces in the pipeline. It closed most of the distance to the search order but still does not beat it alone (validation −0.037, 95% interval −0.095 to 0.021; test −0.018, −0.076 to 0.041). The pipeline therefore still adds the two ranks: `1/(20 + search rank) + 0.5/(20 + Model 2 rank)`. Combined, the gain over the search order is now established on both splits: 0.058 on validation (0.028 to 0.090) and 0.039 on test (0.004 to 0.071). With the old model the test gain was not established. The improvement over the old model itself is small (0.017 and 0.018) and within noise on these 159 and 140 queries. A weight of 1.0 scores slightly higher on test (0.289) and lower on validation (0.312), so the weight stays at 0.5.
 
 ### Model 3 is advisory until it passes a check
 
@@ -136,7 +134,7 @@ The catalogue is assistant-authored and not reviewed by a lawyer.
 ## Known limits
 
 - **Model 1's encoders are from the first run.** Only its output layers were refitted. A full retrain with the notebook's new loss may do better, and its 29 issue labels cover only the kinds of case in its training data.
-- **Model 2 and Model 3 need retraining on the new releases.** Model 2 does not yet order the search's candidates better than the search, and Model 3 cannot yet tell a complete pipeline package from an incomplete one. Both were trained on wrong answers unlike the ones the search returns.
+- **Model 2 alone still does not beat the search order.** Retraining on Release 3 narrowed the gap, and the combined order is reliably better than the search, but the model cannot yet be trusted with more weight.
 - **Most packages are incomplete by the courts' standard.** For about four in five held-out queries, the six authorities miss a provision the court relied on, and for about half they hold none. The search's top 50 contains about two-thirds of the cited provisions, so better ordering can recover part of this.
 - **Twelve Acts only.** Family, tenancy, service, arbitration and specific-relief matters turn on enactments the library does not hold, such as the Muslim Family Laws Ordinance, rent laws, the Specific Relief Act and the Arbitration Act. For these issues the report says so, and Model 3 will tend to report a missing authority. The cleaned law corpus (`data/Pakistani Laws`) contains many of these laws as page passages but not as provisions yet.
 - **Statutes, not precedents.** Judgments are not searched yet, and neither is the legal-relationship graph in the diagram.

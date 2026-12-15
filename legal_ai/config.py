@@ -29,7 +29,7 @@ MODEL2_RELEASE = _path("LEGAL_AI_MODEL2_RELEASE", DATA / "Model 2 Training Data"
 
 MODEL1_CHECKPOINTS = _path("LEGAL_AI_MODEL1_CHECKPOINTS", REPO / "models" / "model_1" / "Trained Checkpoints" / "bert" / "first-run")
 MODEL1_BUNDLE = _path("LEGAL_AI_MODEL1", MODEL1_CHECKPOINTS / "Inference")
-MODEL2_BUNDLE = _path("LEGAL_AI_MODEL2", REPO / "models" / "model_2" / "Training Checkpoints" / "bert-release2" / "Inference")
+MODEL2_BUNDLE = _path("LEGAL_AI_MODEL2", REPO / "models" / "model_2" / "Training Checkpoints" / "bert-release3" / "Inference")
 MODEL3_BUNDLE = _path("LEGAL_AI_MODEL3", REPO / "models" / "model_3" / "Training Checkpoints" / "bert-release1" / "Inference")
 
 # Cached search indexes (embeddings). Rebuilt automatically when the catalogue or model changes.

@@ -6,7 +6,8 @@ BAIL = ("The petitioner seeks pre-arrest bail in an FIR registered under the Pak
 
 
 def test_catalogue_is_the_model2_statute_catalogue(library: LegalLibrary):
-    assert len(library.authorities) == 2877
+    from conftest import SYNTHETIC
+    assert len(library.authorities) == (136 if SYNTHETIC else 2877)
     assert len(library.act_names()) == 12
     a = library.by_id["statute:crpc:498"]
     assert a.act == "crpc" and a.citation.startswith("Code of Criminal Procedure") and a.page and a.url

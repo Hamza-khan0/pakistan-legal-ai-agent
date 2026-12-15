@@ -79,7 +79,9 @@ def heading(text, words=12):
 
 
 def _reference(authority):
-    return {"citation": authority.citation, "act": authority.act, "url": authority.url, "page": authority.page}
+    return {"citation": authority.citation, "act": authority.act, "url": authority.url, "page": authority.page,
+            "document_id": authority.document_id, "page_char_start": authority.page_char_start,
+            "truncated": authority.truncated}
 
 
 def _decide(authority_gap, fact_gap, kept, acts, issue, questions, retries_used, max_retries):

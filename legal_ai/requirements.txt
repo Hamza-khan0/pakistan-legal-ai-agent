@@ -4,6 +4,7 @@ safetensors>=0.4
 numpy>=1.26
 pytest>=8
 jsonschema>=4
+pydantic>=2.7,<3
 # The stages after the evidence pipeline (python -m legal_ai.system):
 langgraph>=1.2
 langgraph-checkpoint-sqlite>=3.2   # saved case runs

@@ -170,3 +170,34 @@ def test_an_unproven_gate_is_reported_but_not_acted_on(library, reranker, model3
     meta["deployed_check"] = {"authority_gap_auroc": 0.8, "interval_95": [0.7, 0.9], "reliable": True}
     (checked / "model.json").write_text(json.dumps(meta), encoding="utf-8")
     assert SufficiencyGate(checked, run_on=CPU).reliable
+
+
+def test_no_search_hits_are_reported_without_calling_gate(library, reranker, monkeypatch):
+    monkeypatch.setattr(library, "search", lambda *args, **kwargs: [])
+    gate = ScriptedGate()
+    result = Pipeline(library, reranker, gate).run_issue(FACTS, ISSUE)
+    assert result["status"] == "qualified" and not gate.calls
+    assert result["rounds"][0]["candidates"] == 0 and result["model2_top"] == []
+
+
+def test_export_check_rejects_incomplete_and_corrupt_weights(model3_bundle, tmp_path):
+    import shutil
+    from legal_ai.check_export import check_export
+    from legal_ai.models.common import BundleError
+
+    assert check_export(model3_bundle)["advisory"]
+    folder = shutil.copytree(model3_bundle, tmp_path / "Inference")
+    weights = folder / "model.safetensors"
+    weights.write_bytes(b"corrupt")
+    with pytest.raises(BundleError, match="verification"):
+        check_export(folder)
+    weights.unlink()
+    with pytest.raises(BundleError, match="model.safetensors"):
+        check_export(folder)
+
+
+def test_single_class_gate_evaluation_cannot_establish_reliability():
+    from legal_ai.evaluate_gate import deployed_check
+    rows = [{"authority_gap": True, "scores": {"authority_gap": 0.75}}]
+    with pytest.raises(ValueError, match="complete and incomplete"):
+        deployed_check(rows, {}, "test")

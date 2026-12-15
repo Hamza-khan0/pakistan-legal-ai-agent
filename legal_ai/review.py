@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as paths
+from .contracts import describe_assessment
 
 KINDS = ("missed_issue", "irrelevant_authority", "citation_error", "wrong_analysis", "wrong_fact", "other")
 
@@ -82,12 +83,17 @@ def markdown(result):
         out += [f"**{issue['question']}** — tested as “{issue['hypothesis']}”; raised by the {issue['origin']}; "
                 f"sufficiency check: {issue['status']}.  ",
                 "Authorities: " + ("; ".join(evidence["authorities"][a]["citation"] for a in issue["authorities"]) or "none found"), ""]
+        out.extend(f"- {line}" for line in describe_assessment(issue))
         if issue["library_gap"]:
             out += [f"> {issue['library_gap']}", ""]
     out += ["### Passages", ""]
     cited = {c["authority_id"] for s in memo["sections"] for p in s["paragraphs"] for c in p["citations"]}
     for authority_id, authority in evidence["authorities"].items():
         mark = "cited" if authority_id in cited else "retrieved, not cited"
+        if authority.get("excluded_only"):
+            mark = "excluded from citation"
+        if authority.get("truncated"):
+            mark += ", excerpt only"
         out += [f"**{authority['citation']}** ({mark})" + (f" — {_source(authority)}" if _source(authority) else ""), "",
                 f"> {authority['text']}", ""]
 

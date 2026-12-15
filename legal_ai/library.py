@@ -49,6 +49,8 @@ class Authority:
     url: str | None
     page: int | None
     document_id: str | None
+    page_char_start: int | None = None
+    truncated: bool | None = None
 
     @property
     def act_name(self):
@@ -123,9 +125,13 @@ def load_catalogue(release=paths.MODEL2_RELEASE):
         source = row["source"]
         if row["split"] is not None or source.get("kind") != "statute provision":
             continue
+        full_words = source.get("provision_words")
+        excerpt = row["text"][row.get("text_prefix_chars", 0):]
+        truncated = len(excerpt.split()) < full_words if full_words is not None else None
         out.append(Authority(id=row["id"], act=source["act"], unit=source["unit"], number=str(source["number"]),
                              citation=row["title"], text=row["text"], url=source.get("url"),
-                             page=source.get("pdf_page_1_based"), document_id=source.get("document_id")))
+                             page=source.get("pdf_page_1_based"), document_id=source.get("document_id"),
+                             page_char_start=source.get("page_char_start"), truncated=truncated))
     return out, digest
 
 

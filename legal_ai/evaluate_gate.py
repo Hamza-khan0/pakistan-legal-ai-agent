@@ -142,6 +142,8 @@ def deployed_check(rows, thresholds, split, resamples=2000, seed=7):
     """How well the gate separates the pipeline's complete packages from its incomplete ones."""
     scores = [r["scores"]["authority_gap"] for r in rows]
     gaps = [r["authority_gap"] for r in rows]
+    if len(set(gaps)) < 2:
+        raise ValueError("Gate evaluation requires both complete and incomplete packages.")
     rng, draws = random.Random(seed), []
     while len(draws) < resamples:
         picked = [rng.randrange(len(rows)) for _ in rows]

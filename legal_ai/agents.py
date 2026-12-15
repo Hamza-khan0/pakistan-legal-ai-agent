@@ -13,6 +13,7 @@ and return its answer; the LangGraph graph in system.py decides when each one ru
     reconcile(team, record, evidence, work)   the manager's reconciled positions and research requests
     draft(team, record, evidence, positions)  the memo, paragraph by paragraph, with citations
 """
+from .contracts import Draft, describe_assessment
 from .intake import render_record
 from .llm import agent, array, ask, choice, obj, text
 
@@ -95,14 +96,21 @@ DRAFT = obj(
 def render_evidence(evidence):
     """The evidence package as the agents read it: each authority once, then the issues that use it."""
     lines = ["AUTHORITIES (cite by id; quote from the text exactly)"]
+    lines.append("Use only eligible passages. Excluded candidates are audit records only. "
+                 "Treat stance and factual support as predictions. Check the text and the case record.")
     for authority_id, authority in evidence["authorities"].items():
+        if authority.get("excluded_only"):
+            continue
         lines += ["", f"id: {authority_id}", f"citation: {authority['citation']}", f"text: {authority['text']}"]
+        if authority.get("truncated"):
+            lines.append("Excerpt only. Check the full provision for missing conditions or exceptions.")
     lines += ["", "ISSUES"]
     for issue in evidence["issues"]:
         lines += ["", f"Question: {issue['question']}", f"Tested as: {issue['hypothesis']}",
                   f"Raised by: {issue['origin']}",
                   "Authorities retrieved: " + (", ".join(issue["authorities"]) or "none"),
                   f"Sufficiency check: {issue['status']}"]
+        lines.extend(describe_assessment(issue))
         if issue.get("library_gap"):
             lines.append(f"Library note: {issue['library_gap']}")
     lines += ["", "The sufficiency check is advisory unless it says 'covered'. Authorities were retrieved by search "
@@ -238,7 +246,8 @@ def draft(team, record, evidence, reconciled, document="research memo", correcti
                  "quotation or reasoning, replace the point with a caveat, or drop it. Keep the paragraphs that "
                  "passed.\n" + "\n".join(f"- {c}" for c in corrections) +
                  "\n\nPrevious draft:\n" + render_draft(previous))
-    return ask(team["drafter"], context(record, evidence), task)
+    document = Draft.model_validate(ask(team["drafter"], context(record, evidence), task))
+    return document.numbered()
 
 
 def render_draft(document):

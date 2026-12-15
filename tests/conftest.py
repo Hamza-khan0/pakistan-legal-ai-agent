@@ -1,6 +1,8 @@
 """Shared fixtures: tiny randomly initialised model bundles that use the real BERT uncased tokenizer."""
 import ast
+import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from legal_ai import config as paths
 from legal_ai.models.common import ACTS, digest_file
 
 REPO = paths.REPO
+SYNTHETIC = os.environ.get("LEGAL_AI_TEST_FIXTURES") == "synthetic"
 TOKENIZER = paths.MODEL1_CHECKPOINTS / "Tokenizer"
 NOTEBOOKS = {
     1: REPO / "models" / "model_1" / "Model 1 - Pragmatic Legal Inference.ipynb",
@@ -56,7 +59,15 @@ def notebook_constant(number, name):
 
 
 @pytest.fixture(scope="session")
-def tokenizer_dir():
+def tokenizer_dir(tmp_path_factory):
+    if SYNTHETIC:
+        from transformers import BertTokenizerFast
+        folder = tmp_path_factory.mktemp("tokenizer")
+        tokens = "[PAD] [UNK] [CLS] [SEP] [MASK] bail cheque dishonoured the was issued bank accused by ."
+        vocab = folder / "vocab.txt"
+        vocab.write_text("\n".join(tokens.split()), encoding="utf-8")
+        BertTokenizerFast(vocab_file=str(vocab)).save_pretrained(folder)
+        return folder
     if not TOKENIZER.is_dir():
         pytest.skip("Model 1 tokenizer folder not present")
     return TOKENIZER
@@ -99,6 +110,10 @@ def model3_bundle(tmp_path_factory, tokenizer_dir):
 
 @pytest.fixture(scope="session")
 def model1_catalog():
+    if SYNTHETIC:
+        from legal_ai.issues import load_catalogue
+        return {"implicit_issues": list(load_catalogue()), "domains": ["civil", "criminal"],
+                "possible_remedies": ["bail"], "missing_facts": ["date"]}
     if not MODEL1_DATA.is_file():
         pytest.skip("Model 1 training data not present")
     return json.loads(MODEL1_DATA.read_text(encoding="utf-8"))["label_catalog"]
@@ -116,8 +131,42 @@ def model1_bundle(tmp_path_factory, tokenizer_dir, model1_catalog):
 
 
 @pytest.fixture(scope="session")
-def library():
+def library(tmp_path_factory):
+    from legal_ai.library import LegalLibrary
+    if SYNTHETIC:
+        folder = tmp_path_factory.mktemp("catalogue")
+        synthetic_catalogue(folder)
+        return LegalLibrary(release=folder, embedding_model="none")
     if not (paths.MODEL2_RELEASE / "authorities.jsonl").is_file():
         pytest.skip("Model 2 Release 2 not present")
-    from legal_ai.library import LegalLibrary
     return LegalLibrary(embedding_model="none")
+
+
+def synthetic_catalogue(folder):
+    """Exercise real indexing, filters and query code without publishing source corpora."""
+    from legal_ai.models.common import ACT_NAMES
+    rows = []
+    for act in ACT_NAMES:
+        if act == "case_law":
+            continue
+        numbers = [str(i) for i in range(1, 12)]
+        numbers.extend({"crpc": ["497", "498"], "ppc": ["489F"], "ni": ["118"]}.get(act, []))
+        for number in numbers:
+            words = {"497": "petitioner seeks bail before arrest",
+                     "489F": "cheque dishonoured Pakistan Penal Code"}.get(number, "sample provision")
+            if act == "ni":
+                words += " cheque"
+            if act == "qso":
+                words += " forged"
+            rows.append({"id": f"statute:{act}:{number}", "title": f"{ACT_NAMES[act]} {number}",
+                         "text": f"{words} for synthetic testing of a disputed sale deed and house claim {number}.",
+                         "split": None, "source": {"kind": "statute provision", "act": act,
+                         "unit": "section", "number": number, "pdf_page_1_based": 1,
+                         "url": "https://example.org/test", "document_id": act}})
+    path = folder / "authorities.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report = {"files": {path.name: {"sha256": digest}}}
+    (folder / "verification-report.json").write_text(json.dumps(report), encoding="utf-8")
+    for name in ("queries.jsonl", "candidate-pairs.jsonl"):
+        (folder / name).touch()

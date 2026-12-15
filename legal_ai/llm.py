@@ -15,6 +15,7 @@ import os
 import re
 import threading
 
+from jsonschema import Draft202012Validator
 from langchain_core.messages import SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
@@ -140,7 +141,16 @@ class Models:
 
 def agent(models, role, label, rules, schema):
     """A LangChain chain for one agent. Call it with {"context": ..., "task": ...}; it returns a dict."""
-    return (PROMPT.partial(rules=rules) | models.structured(role, label, schema)).with_config(run_name=label)
+    validator = Draft202012Validator(schema)
+
+    def validate(reply):
+        error = next(validator.iter_errors(reply), None)
+        if error:
+            raise LLMError(f"Invalid {label} response at {error.json_path} ({error.validator}).")
+        return reply
+
+    chain = PROMPT.partial(rules=rules) | models.structured(role, label, schema) | RunnableLambda(validate)
+    return chain.with_config(run_name=label)
 
 
 def ask(chain, context, task):

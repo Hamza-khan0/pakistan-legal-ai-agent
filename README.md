@@ -4,6 +4,8 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
+See the [Milestone 1 engineering guide](docs/stabilization.md) for the evidence and verification contracts, Model 3 export checks, and test commands for a clean checkout.
+
 Architecture defined. The first data preparation milestone builds a source-linked Pakistani legal corpus from the supplied federal and provincial/territorial law archives. Models 1, 2 and 3 each have a training notebook, a training release and a first trained run.
 
 The [evidence pipeline](docs/pipeline.md) (`python -m legal_ai`) connects the first three models. Model 1 finds a case's issues, the legal library is searched for each one, Model 2 ranks the authorities, and Model 3 decides whether they are enough. It searches again or asks for missing facts when they are not. The guide also reports [how each trained model measures up](docs/pipeline.md#how-the-three-models-measure-up) on held-out cases: Model 1 is usable after its output layers were refitted, Model 2 helps only in combination with the search order, and Model 3 is advisory until it is retrained and passes a check on real packages.

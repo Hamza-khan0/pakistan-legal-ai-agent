@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
 from legal_ai import agents, review
+from legal_ai.contracts import Draft, add_evidence
 from legal_ai.intake import build_case_record, quoted_in, read_inputs, recorder
 from legal_ai.llm import LLMError, Models
 from legal_ai.models.model1 import IssueFinder
@@ -237,6 +238,92 @@ def test_nothing_is_released_when_no_legal_point_passes():
     assert release(document, outcomes)["status"].startswith("withheld")
 
 
+def test_repeated_ids_cannot_overwrite_a_failed_citation():
+    citation = {"authority_id": "statute:sra:39", "quote": "may sue"}
+    raw = memo({"kind": "law"}, {"kind": "law", "id": "P1", "citations": [citation]})
+    with pytest.raises(ValueError, match="duplicate paragraph"):
+        check_citations(raw, EVIDENCE, RECORD)
+    document = Draft.model_validate(raw).numbered()
+    rules = check_citations(document, EVIDENCE, RECORD)
+    verdicts = {key: {"verdict": "supported", "problem": "none"} for key in rules}
+    report = release(document, gate(document, rules, verdicts))
+    assert [p["id"] for p in report["withheld"]] == ["P1"]
+    assert report["sections"][0]["paragraphs"][0]["id"] == "P2"
+    with pytest.raises(ValueError, match="verification outcome"):
+        release(document, {"P1": {"outcome": "pass"}})
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "unknown", "contradiction"])
+def test_invalid_verifier_stops_before_report(pipeline, bad):
+    def malformed(context, task):
+        result = verdicts_answer()(context, task)
+        first, second = result["paragraphs"]
+        if bad == "contradiction":
+            first["problem"] = "fact_gap"
+        else:
+            second["id"] = first["id"] if bad == "duplicate" else "P99"
+        return result
+
+    system, _ = system_with(pipeline, verification=malformed)
+    events = list(system.start(text=STATEMENT))
+    assert any(event["type"] == "failed" for event in events)
+    assert not any(event["type"] == "report" for event in events)
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "timeline"])
+def test_fact_ids_are_unambiguous(bad):
+    def malformed(context, task):
+        record = record_answer(context, task)
+        if bad == "duplicate":
+            record["facts"][1]["id"] = "F1"
+        else:
+            record["timeline"][0]["fact_ids"] = ["F404"]
+        return record
+
+    with pytest.raises(ValueError, match="fact"):
+        build_case_record(recorder(ScriptedModels(case=malformed)), read_inputs(text=STATEMENT))
+
+
+def test_source_and_reference_integrity(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("First source", encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate source"):
+        read_inputs([path, path])
+    document = memo({"kind": "fact", "fact_ids": ["F1"]}, {"kind": "fact"})
+    facts = {"facts": [{**RECORD["facts"][0], "source_verified": False}]}
+    assert all(check_citations(document, EVIDENCE, facts).values())
+
+
+def test_assessments_remain_issue_specific_and_sources_are_consistent(pipeline):
+    import copy
+    from legal_ai.issues import Issue
+    result = pipeline.run_issue(STATEMENT, Issue("Test claim", "Test question"))
+    evidence = {"issues": [], "authorities": {}}
+    package = result["final"]["package"]
+    active = next(group for group in ("supporting", "neutral", "adverse") if package[group])
+    item = package[active].pop()
+    package["excluded"].append(item)
+    key = item["authority_id"]
+    add_evidence(evidence, result, "first")
+    assert evidence["issues"][0]["assessment"] == result["final"]
+    assert key not in evidence["issues"][0]["authorities"]
+    assert f"id: {key}\n" not in agents.render_evidence(evidence)
+    document = memo({"kind": "law", "citations": [{"authority_id": key, "quote": item["passage"]}]})
+    assert "excluded" in check_citations(document, evidence, RECORD)["P1"][0]["note"]
+    other = copy.deepcopy(result)
+    groups = other["final"]["package"]
+    groups[active].append(groups["excluded"].pop())
+    assert add_evidence(evidence, other, "second")
+    assert not check_citations(document, evidence, RECORD)["P1"]
+    assert evidence["issues"][0]["assessment"]["package"]["excluded"]
+    conflict = copy.deepcopy(other)
+    conflict["final"]["package"][active][-1]["passage"] = "Changed text"
+    before = copy.deepcopy(evidence)
+    with pytest.raises(ValueError, match="Conflicting source"):
+        add_evidence(evidence, conflict, "third")
+    assert evidence == before
+
+
 # ---------------------------------------------------------------- the whole system
 def test_a_case_runs_from_statement_to_report(pipeline, tmp_path):
     system, llm = system_with(pipeline)
@@ -298,7 +385,14 @@ def test_an_evidence_gap_sends_the_system_back_to_the_library(pipeline):
     assert "Withheld by verification" in review.markdown(result)
 
 
-def test_the_manager_can_ask_for_targeted_research_once(pipeline):
+def test_the_manager_can_ask_for_targeted_research_once(pipeline, monkeypatch):
+    # Make the second query supply fresh authorities independently of model scores.
+    search = pipeline.library.search
+    def distinct_results(text, **options):
+        results = search(text, **options)
+        return results[:6] if "cancelled" in text else results[6:12]
+
+    monkeypatch.setattr(pipeline.library, "search", distinct_results)
     system, llm = system_with(pipeline, manager=positions_answer(requests=["The power of attorney is forged."]))
     result = system.run(text=STATEMENT)
     assert [i["origin"] for i in result["evidence"]["issues"]] == ["manager's research plan", "manager's targeted research"]
@@ -565,3 +659,12 @@ def test_other_providers_get_plain_text_prompts():
 def test_a_declined_truncated_or_unparsed_answer_stops_the_run(chat, message):
     with pytest.raises(LLMError, match=message):
         chain_on(chat)[0].invoke({"context": "the case", "task": "do it"})
+
+
+def test_provider_payload_is_validated_locally():
+    from legal_ai.llm import agent
+    models = Models(ENV)
+    models._chat = {name: FakeChat(parsed={"unexpected": True}) for name in set(models.names.values())}
+    chain = agent(models, "manager", "research plan", "rules", agents.PLAN)
+    with pytest.raises(LLMError, match="Invalid research plan response"):
+        chain.invoke({"context": "case", "task": "plan"})
