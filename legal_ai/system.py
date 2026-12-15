@@ -357,12 +357,16 @@ class LegalSystem:
         from .llm import LLMError
         yield {"type": "run_started", "thread_id": thread_id}
         status, failed_at = "done", None
+        # A consumer can resume immediately on receiving a question. LangGraph
+        # flushes pending checkpoint writes when its stream finishes.
+        pending_questions = []
+        report = None
         try:
             for mode, chunk in self.graph.stream(payload, self._config(thread_id), stream_mode=["tasks", "updates"]):
                 if mode == "updates":
                     for paused in chunk.get("__interrupt__", ()):
                         status = "waiting"
-                        yield {"type": "question", "thread_id": thread_id, "questions": paused.value["questions"]}
+                        pending_questions.extend(paused.value["questions"])
                     continue
                 stage = chunk["name"]
                 if "input" in chunk:
@@ -374,7 +378,7 @@ class LegalSystem:
                     yield {"type": "stage_finished", "thread_id": thread_id, "stage": stage, "label": events.label(stage),
                            "summary": events.summary(stage, update)}
                     if stage == "report":
-                        yield {"type": "report", "thread_id": thread_id, "result": update["result"]}
+                        report = update["result"]
                     if stage == "follow_up":
                         yield {"type": "reply", "thread_id": thread_id, "text": update["reply"]}
         except (LLMError, ValueError) as error:
@@ -382,6 +386,11 @@ class LegalSystem:
                 raise
             status = "failed"
             yield {"type": "failed", "thread_id": thread_id, "stage": failed_at, "message": str(error)}
+        else:
+            if status == "waiting":
+                yield {"type": "question", "thread_id": thread_id, "questions": pending_questions}
+            elif report is not None:
+                yield {"type": "report", "thread_id": thread_id, "result": report}
         yield {"type": "run_finished", "thread_id": thread_id, "status": status}
 
     def start(self, files=(), text=None, objective=None, jurisdiction=None, procedural_stage=None, document="research memo",

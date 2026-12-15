@@ -490,6 +490,27 @@ def test_an_empty_answer_continues_without_the_facts(pipeline):
     assert system.snapshot(thread)["result"]["memo"]["status"] == "released"
 
 
+def test_question_and_report_events_follow_checkpoint_flush(pipeline, monkeypatch):
+    system, _ = system_with(pipeline)
+    stream = system.graph.stream
+    flushed = []
+
+    def tracked_stream(*args, **kwargs):
+        yield from stream(*args, **kwargs)
+        flushed.append(True)
+
+    monkeypatch.setattr(system.graph, "stream", tracked_stream)
+    for event in system.start(text=STATEMENT, ask=True):
+        if event["type"] == "question":
+            assert len(flushed) == 1
+            assert system.snapshot(event["thread_id"])["status"] == "waiting"
+            for resumed in system.answer(event["thread_id"], "In May"):
+                if resumed["type"] == "report":
+                    assert len(flushed) == 2
+                    assert system.snapshot(event["thread_id"])["status"] == "done"
+    assert len(flushed) == 2
+
+
 def test_run_answers_the_questions_through_a_callback(pipeline):
     system, llm = system_with(pipeline)
     asked = []
