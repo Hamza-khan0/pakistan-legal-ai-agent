@@ -1,0 +1,34 @@
+[
+  [
+    "notice",
+    "A request is timely only if delivered within ten days, unless the reviewer grants an extension.",
+    "The request arrived on day 14. An extension was granted.",
+    "The request is necessarily late despite the extension.",
+    "The extension may affect timeliness.",
+    "delivered within ten days"
+  ],
+  [
+    "lease",
+    "A deduction requires a signed inspection record and a dated invoice.",
+    "The tenant disputes signing the inspection record. A dated invoice exists.",
+    "The invoice alone establishes every requirement for a deduction.",
+    "The signature remains disputed, so the invoice alone does not establish both requirements.",
+    "a dated invoice"
+  ],
+  [
+    "employment",
+    "A review may be requested after receipt of a written decision.",
+    "The worker says a decision was received but has no copy.",
+    "Receipt guarantees success on review.",
+    "If a written decision was received, review may be requested. Success is uncertain.",
+    "A review may be requested"
+  ],
+  [
+    "repayment",
+    "A claimant must establish payment and identify the recipient.",
+    "The payer alleges payment. The recipient is unidentified.",
+    "The allegation conclusively establishes the claim.",
+    "The claim remains unestablished because the recipient is unidentified.",
+    "establish payment"
+  ]
+]

@@ -108,3 +108,16 @@ def test_model_window_and_full_evidence(kb, model2_bundle):
     judgment["complete_text"] = "wrong source"
     with pytest.raises(ValueError, match="Excerpt"):
         add_evidence(evidence, result, "test")
+
+def test_validity_distinguishes_integrity_from_legal_force(kb):
+    from legal_ai.validity import inspect_authority
+
+    row = kb.show("0:section:490")
+    source = dict(text=row["text"], provenance=row)
+    audit = inspect_authority(source, "Sindh", kb)
+    assert audit["matched"] and any("amending" in w for w in audit["warnings"])
+    assert not inspect_authority(dict(source, text="Changed"), "Sindh", kb)["matched"]
+    row = kb.show("1:page:1")
+    audit = inspect_authority(dict(text=row["text"], provenance=row), "Sindh", kb)
+    assert "A later edition is indexed." in audit["warnings"]
+    assert not inspect_authority(dict(text=row["text"], provenance=row), "Sindh", kb, "1999-01-01")["matched"]

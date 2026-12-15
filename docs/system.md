@@ -2,7 +2,7 @@
 
 `python -m legal_ai.system` runs every stage of the [system diagram](../Pakistan%20Legal%20AI%20System%20Diagram.html) on one case. The [evidence pipeline](pipeline.md) is the second stage. The other four are built with LangChain and LangGraph and are described here.
 
-**These stages have been tested with scripted stand-ins for the language model, not with a real one.** The graph, the chains, the citation checks and the report are tested. The quality of the analysis is not, because no real case has been run end to end yet.
+The [live reasoning evaluation](reasoning.md) used synthetic facts and fixed evidence. Independent lawyer review remains pending.
 
 | Stage | What it does | Code |
 |---|---|---|

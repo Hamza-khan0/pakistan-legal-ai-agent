@@ -14,7 +14,7 @@ and return its answer; the LangGraph graph in system.py decides when each one ru
     draft(team, record, evidence, positions)  the memo, paragraph by paragraph, with citations
 """
 from .contracts import Draft, describe_assessment
-from .intake import render_record
+from .intake import quoted_in, render_record
 from .llm import agent, array, ask, choice, obj, text
 
 CITATION = obj(authority_id=text("An id from the evidence package, copied exactly."),
@@ -34,7 +34,7 @@ any point whose quotation is not there, so a paraphrase presented as a quotation
 cases, sections or rules that are not in the package, even ones you are sure exist: the system cannot check them.
 - Facts: refer to facts by their ids. A fact marked alleged or disputed is not established, and a missing fact \
 is unknown. Say what a conclusion depends on.
-- Gaps: the package comes from a library of twelve Acts with no judgments, and its search is imperfect. When the \
+- Gaps: the package may include statutes and judgments. Coverage and current legal force are uncertain. When the \
 law or a fact needed for a point is not there, report the gap instead of filling it. A reported gap can be \
 searched for or put to the client; an invented rule cannot be caught as easily.
 
@@ -179,7 +179,36 @@ def specialist(team, role, record, evidence):
     """One specialist's findings and gaps."""
     task = (ROLES[role] + "\n\nReport your findings issue by issue, and list the gaps: authority the package "
             "lacks and facts the record lacks. Leave an issue out if you have nothing reliable to say on it.")
-    return ask(team[role], context(record, evidence), task)
+    result = ask(team[role], context(record, evidence), task)
+    return screen_findings(result, record, evidence)
+
+
+def screen_findings(result, record, evidence):
+    """Keep unsupported specialist work out of the manager's context."""
+    facts = {f["id"] for f in record["facts"] if f.get("source_verified") and f["status"] != "missing"}
+    missing = {f["id"] for f in record["facts"] if f["status"] == "missing"}
+    kept, rejected, conditional = [], [], []
+    for finding in result["findings"]:
+        reasons = []
+        if set(finding["fact_ids"]) - facts - missing:
+            reasons.append("unknown or unverified fact")
+        if not finding["citations"] and not finding["fact_ids"]:
+            reasons.append("no source reference")
+        for cite in finding["citations"]:
+            source = evidence["authorities"].get(cite["authority_id"])
+            if not source or source.get("excluded_only") or not quoted_in(cite["quote"], source["text"]):
+                reasons.append("unavailable authority or incorrect quotation")
+        if reasons:
+            rejected.append({"finding": finding, "reasons": reasons})
+        elif missing.intersection(finding["fact_ids"]):
+            conditional.append(dict(finding=finding, missing=sorted(missing.intersection(finding["fact_ids"]))))
+        else:
+            kept.append(finding)
+    gaps = list(result["gaps"])
+    if rejected:
+        gaps.append(dict(kind="authority", description="Specialist findings failed source checks. Review the audit.",
+                         search_hypothesis=""))
+    return dict(findings=kept, gaps=gaps, rejected=rejected, conditional=conditional)
 
 
 def render_work(work):
@@ -191,6 +220,12 @@ def render_work(work):
             cites = "; ".join(f'{c["authority_id"]}: "{c["quote"]}"' for c in f["citations"]) or "no citation"
             lines.append(f"- [{f['issue']}] {f['point']} ({f['confidence']} confidence) {f['reasoning']} "
                          f"Cites: {cites}. Facts: {', '.join(f['fact_ids']) or 'none'}.")
+        for lead in result.get("conditional", []):
+            finding = lead["finding"]
+            cites = "; ".join(f'{c["authority_id"]}: "{c["quote"]}"' for c in finding["citations"])
+            lines.append(f"- Unresolved research lead only. Missing {', '.join(lead['missing'])}. "
+                         f"Do not assume these facts. Check this point against the record: {finding['point']} "
+                         f"References: {cites or 'none'}.")
         for g in result["gaps"]:
             lines.append(f"- GAP ({g['kind']}): {g['description']}"
                          + (f" Search: {g['search_hypothesis']}" if g["search_hypothesis"] else ""))

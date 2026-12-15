@@ -51,10 +51,15 @@ def markdown(result):
                 out.append(f"> **Qualified by verification:** {p['qualification']}")
             for c in p["citations"]:
                 authority = evidence["authorities"][c["authority_id"]]
-                out.append(f"> {authority['citation']}: “{c['quote']}”" + (f" ({_source(authority)})" if _source(authority) else ""))
+                out.append(f"> {authority['citation']} · `{c['authority_id']}` · “{c['quote']}”" +
+                           (f" ({_source(authority)})" if _source(authority) else ""))
             relied = [f"{i} ({facts[i]['status']})" for i in p["fact_ids"] if i in facts]
             if relied:
                 out.append(f"> Facts relied on: {', '.join(relied)}")
+            for key in p["fact_ids"]:
+                fact = facts.get(key, {})
+                if fact.get("source_verified") and fact.get("quote"):
+                    out.append(f"> {key} · {fact['source']} p. {fact['page']} · “{fact['quote']}”")
             out.append("")
 
     if memo["withheld"]:
@@ -88,6 +93,13 @@ def markdown(result):
         out.extend(f"- {line}" for line in describe_assessment(issue))
         if issue["library_gap"]:
             out += [f"> {issue['library_gap']}", ""]
+    if result.get("analysis", {}).get("specialists"):
+        out += ["### Specialist source checks", "",
+                "Counts measure reference checks only. Assess the reasoning independently.", ""]
+        for role, work in result["analysis"]["specialists"].items():
+            out.append(f"- {role} · {len(work['findings'])} retained · {len(work.get('conditional', []))} "
+                       f"conditional · {len(work.get('rejected', []))} rejected")
+        out.append("")
     out += ["### Passages", ""]
     cited = {c["authority_id"] for s in memo["sections"] for p in s["paragraphs"] for c in p["citations"]}
     for authority_id, authority in evidence["authorities"].items():
@@ -96,8 +108,12 @@ def markdown(result):
             mark = "excluded from citation"
         if authority.get("truncated"):
             mark += ", excerpt only"
-        out += [f"**{authority['citation']}** ({mark})" + (f" — {_source(authority)}" if _source(authority) else ""), "",
+        out += [f"**{authority['citation']}** ({mark}) · `{authority_id}`" + (f" — {_source(authority)}" if _source(authority) else ""), "",
                 f"> {authority['text']}", ""]
+        audit = result["verification"].get("authorities", {}).get(authority_id)
+        if audit:
+            label = {True: "Text matched", False: "Text check failed", None: "No canonical reference"}[audit["matched"]]
+            out += [label + ". " + " ".join(audit["warnings"]), ""]
 
     tally = result["verification"]["attempts"][-1]
     out += ["---",

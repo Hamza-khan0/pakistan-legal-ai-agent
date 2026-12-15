@@ -306,7 +306,7 @@ class LegalSystem:
             "document": state.get("document") or "research memo", "record": record,
             "issue_discovery": state["issue_discovery"], "evidence": state["evidence"],
             "analysis": {"specialists": state["work"], "manager": reconciled},
-            "verification": {"attempts": state["attempts"], "outcomes": check["outcomes"], "conflicts": check["conflicts"]},
+            "verification": {"attempts": state["attempts"], **check},
             "memo": release(state["drafted"], check["outcomes"]),
             "client_questions": self._questions(state),
             "components": self.pipeline.components(), "notices": list(getattr(self.pipeline, "notices", [])),

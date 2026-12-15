@@ -15,6 +15,7 @@ error) and, when retries run out, withholds what still fails.
 from .agents import RULES, context, render_draft
 from .contracts import Verification, index_ids, paragraphs
 from .intake import quoted_in
+from .validity import inspect_authority
 from .llm import agent, array, ask, choice, obj, text
 
 NEEDS_CITATION = {"law", "application", "strategy", "procedure"}
@@ -48,7 +49,9 @@ Name the problem:
 - reasoning_error: the conclusion does not follow from the passage and the facts.
 - drafting_error: the claim misstates the passage or the record, or cites the wrong passage.
 
-Read each quotation in the context of the authority's full text: a proviso or exception elsewhere in the same \
+Check each material assertion separately. Reject a rule disguised as a fact or caveat, a conclusion that treats \
+allegations as proved, or a claim that ignores contrary authority. Never infer current legal force from a date alone.
+Read each quotation in the supplied context. Flag incomplete excerpts. A proviso or exception elsewhere in the same \
 provision can undo a claim the quoted words seem to support. Judge every paragraph on the package and the \
 record alone, and return a verdict for every paragraph id.
 
@@ -138,8 +141,25 @@ def gate(document, rule_problems, verdicts):
 def verify(verifier, record, evidence, document):
     """Run both checks and the gate. Returns {outcomes, conflicts}."""
     rules = check_citations(document, evidence, record)
+    checks = {}
+    for p in paragraphs(document):
+        for citation in p["citations"]:
+            key = citation["authority_id"]
+            if key in evidence["authorities"]:
+                if key not in checks:
+                    checks[key] = inspect_authority(evidence["authorities"][key], record.get("jurisdiction"))
+                if checks[key]["matched"] is False:
+                    rules[p["id"]].append(dict(problem="evidence_gap", note=checks[key]["warnings"][0]))
     verdicts, conflicts = review_argument(verifier, record, evidence, document)
-    return {"outcomes": gate(document, rules, verdicts), "conflicts": conflicts}
+    outcomes = gate(document, rules, verdicts)
+    for p in paragraphs(document):
+        result = outcomes[p["id"]]
+        for cite in p["citations"]:
+            check = checks.get(cite["authority_id"])
+            if check and check["matched"] and result["outcome"] != "fail":
+                result["outcome"] = "qualify"
+                result["reasons"] = list(dict.fromkeys(result["reasons"] + check["warnings"]))
+    return dict(outcomes=outcomes, conflicts=conflicts, authorities=checks, verdicts=verdicts)
 
 
 def release(document, outcomes):
