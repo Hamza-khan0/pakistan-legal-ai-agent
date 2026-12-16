@@ -3,6 +3,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -22,7 +23,9 @@ def password_hash(password, salt):
 
 
 class Workspace:
-    def __init__(self, root, engine=None):
+    def __init__(self, root, engine=None, *, pilot=None):
+        self.pilot = pilot
+        self._job_lock = threading.Lock()
         root.mkdir(parents=True, exist_ok=True)
         self.root, self.engine = root, engine
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -77,15 +80,29 @@ class Workspace:
                 db.execute("UPDATE cases SET data=?,modified=? WHERE id=?", (json.dumps(data), time.time(), cid))
 
     def queue(self, owner, cid, message):
+        if self.pilot and not self._job_lock.acquire(blocking=False):
+            raise HTTPException(409, "One research job is already running.")
+        try:
+            self._queue(owner, cid, message)
+        except Exception:
+            if self.pilot:
+                self._job_lock.release()
+            raise
+
+    def _queue(self, owner, cid, message):
         with self.case(owner, cid, True) as case:
             status = case["status"]
             if status == "running":
                 raise HTTPException(409, "Research in progress")
+            if self.pilot:
+                self.pilot.meter.take("research" if status in ("new", "failed") else "followups")
             if status != "failed":
                 case["messages"].append(["You", message])
                 case["pending"] = message
             case.update(status="running", stage="Queued")
-        self.pool.submit(self.run, owner, cid, case)
+        future = self.pool.submit(self.run, owner, cid, case)
+        if self.pilot:
+            future.add_done_callback(lambda _: self._job_lock.release())
 
     def run(self, owner, cid, case):
         thread = case["thread"]
@@ -94,7 +111,7 @@ class Workspace:
                 current["stage"] = "Opening research pipeline"
             if self.engine is None:
                 from .system import LegalSystem
-                self.engine = LegalSystem.load()
+                self.engine = self.pilot.load() if self.pilot else LegalSystem.load()
             snap = self.engine.snapshot(thread)
             message = case["pending"]
             if snap["status"] == "new":
@@ -127,3 +144,5 @@ class Workspace:
         except Exception as exc:
             with self.case(owner, cid, True) as current:
                 current.update(status="failed", stage=f"{current['stage']} failed ({type(exc).__name__}). Check configuration and inputs.")
+                if self.pilot and self.pilot.meter.blocked:
+                    current["stage"] = "Daily budget cannot cover the next call. Retry after midnight Pakistan time."

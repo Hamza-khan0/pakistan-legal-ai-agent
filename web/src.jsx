@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import "./style.css";
 
-async function api(url, method = "GET", data) {
+async function api(url, method = "GET", data, attempt = 0) {
   const file = data instanceof FormData;
   const res = await fetch("/api/" + url, {
     method,
@@ -27,12 +27,24 @@ async function api(url, method = "GET", data) {
       ...(!file && data ? { "Content-Type": "application/json" } : {}),
     },
     body: file ? data : JSON.stringify(data),
-  });
+  }).catch(() => null);
+  // A slow relay can drop requests. Never replay a case change or paid turn.
+  if (!res || [502, 503, 504].includes(res.status)) {
+    if (method === "GET" && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      return api(url, method, data, attempt + 1);
+    }
+    throw Error(
+      "Connection interrupted. Reload to check the last action before trying again.",
+    );
+  }
   if (res.status === 401 && url !== "login") {
     if (url !== "cases") location.reload();
     return null;
   }
-  const value = await res.json();
+  const value = await res.json().catch(() => ({
+    detail: "Connection interrupted. Check the private link with your host.",
+  }));
   if (!res.ok)
     throw Error(
       typeof value.detail === "string"
@@ -48,9 +60,38 @@ const brand = (
 );
 function Login({ refresh, run }) {
   const [setup, set] = state(null);
+  const [code, pending] = state("");
   useEffect(() => {
-    api("setup").then(set);
+    run(async () => {
+      const setup = await api("setup");
+      if (setup?.pending) pending(setup.pending);
+      set(setup === true);
+    });
   }, []);
+  useEffect(() => {
+    if (!code) return;
+    let cancelled = false,
+      timer;
+    async function check() {
+      await run(async () => {
+        const reply = await api("access");
+        if (cancelled || !reply) return;
+        if (reply.state !== "pending") {
+          cancelled = true;
+          pending("");
+          if (reply.state === "approved") await refresh();
+          else
+            throw Error("Sign-in expired or declined. Please sign in again.");
+        }
+      });
+      if (!cancelled) timer = setTimeout(check, 2500);
+    }
+    timer = setTimeout(check, 2500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [code]);
   return (
     <main className="login">
       <form
@@ -58,39 +99,103 @@ function Login({ refresh, run }) {
           e.preventDefault();
           const data = Object.fromEntries(new FormData(e.target));
           run(async () => {
-            await api("login", "POST", { ...data, create: setup });
-            await refresh();
+            const login = await api("login", "POST", {
+              ...data,
+              create: setup,
+            });
+            if (login.code) pending(login.code);
+            else await refresh();
           });
         }}
       >
         {brand}
         <small>PAKISTAN LEGAL AI</small>
-        <h1>{setup ? "Set up your workspace" : "Welcome back"}</h1>
-        <label>
-          Username
-          <input
-            name="name"
-            autoComplete="username"
-            pattern="[a-zA-Z0-9_.\-]{2,48}"
-            required
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            minLength="12"
-            required
-            placeholder="At least 12 characters"
-            autoComplete={setup ? "new-password" : "current-password"}
-          />
-        </label>
-        <button disabled={setup === null}>
-          {setup ? "Create first account" : "Sign in"}
-        </button>
+        {code ? (
+          <>
+            <h1>Confirm this browser</h1>
+            <p>
+              Tell your host this number by phone. Keep this page open while
+              they approve it.
+            </p>
+            <strong className="approval">{code}</strong>
+            <p>Expires in five minutes.</p>
+            <button
+              type="button"
+              onClick={() =>
+                run(async () => {
+                  await api("logout", "POST");
+                  pending("");
+                })
+              }
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <h1>{setup ? "Set up your workspace" : "Welcome back"}</h1>
+            <label>
+              Username
+              <input
+                name="name"
+                autoComplete="username"
+                pattern="[a-zA-Z0-9_.\-]{2,48}"
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                name="password"
+                type="password"
+                minLength="12"
+                required
+                placeholder="At least 12 characters"
+                autoComplete={setup ? "new-password" : "current-password"}
+              />
+            </label>
+            <button disabled={setup === null}>
+              {setup ? "Create first account" : "Sign in"}
+            </button>
+          </>
+        )}
       </form>
     </main>
+  );
+}
+function PilotUsage() {
+  const [usage, setUsage] = state(null);
+  useEffect(() => {
+    const read = () =>
+      api("usage")
+        .then(setUsage)
+        .catch(() => setUsage(null));
+    read();
+    const timer = setInterval(read, 10000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="pilot">
+      <strong>Private trial · Pakistan time</strong>
+      <p>
+        Use invented or fully anonymised files only. Anthropic processes your
+        research.
+      </p>
+      {usage && (
+        <>
+          <div>
+            Cases {usage.today.cases}/{usage.limits.cases} · Starts{" "}
+            {usage.today.research}/{usage.limits.research} · Replies{" "}
+            {usage.today.followups}/{usage.limits.followups}
+          </div>
+          <div>
+            Est. incl. holds ${(usage.today.cost / 1e6).toFixed(2)} / $
+            {usage.budget / 1e6}
+          </div>
+          {usage.blocked && <strong>Budget paused. Retry tomorrow.</strong>}
+        </>
+      )}
+    </div>
   );
 }
 function App() {
@@ -133,6 +238,7 @@ function App() {
           <aside>
             {brand}
             <small>PAKISTAN LEGAL AI</small>
+            {user.pilot && <PilotUsage />}
             <button className="gold" onClick={create}>
               <Plus />
               New case
@@ -265,7 +371,14 @@ function Case({ user, id, run, refresh, edit }) {
       const t = setTimeout(
         () =>
           run(async () => {
-            let next = await api(url);
+            if (user.pilot) {
+              const progress = await api(url + "/progress");
+              if (progress?.status === "running") {
+                C({ ...c, stage: progress.stage });
+                return;
+              }
+            }
+            const next = await api(url);
             C(next);
             if (next.status !== "running") await refresh();
           }),
@@ -340,9 +453,17 @@ function Case({ user, id, run, refresh, edit }) {
               <>
                 <h2>What needs investigating?</h2>
                 <p>
-                  Add documents before sending your first message. Include the
-                  facts, client objective and procedural stage.
+                  Add all documents before sending your first message. This
+                  locks the files and jurisdiction. Include the facts, client
+                  objective and procedural stage.
                 </p>
+                {user.pilot && (
+                  <p>
+                    You can add facts in later messages, ask for contrary
+                    judgments or request a redraft. Check each source before
+                    relying on a result.
+                  </p>
+                )}
                 <button className="light" onClick={() => T("Documents")}>
                   <Files />
                   {c.documents.length} documents
@@ -400,12 +521,20 @@ function Case({ user, id, run, refresh, edit }) {
       ) : tab === "Documents" ? (
         <section>
           <h2>Case documents</h2>
+          {user.pilot && (
+            <p>
+              Remove identifiers from names, content and metadata first. Scans
+              use English OCR. Add up to 10 files, 50 MB total, before starting
+              research.
+            </p>
+          )}
           {c.status === "new" ? (
             <label>
               <Upload /> Add a file · PDF, DOCX, text or image · 20 MB max
               <input
                 disabled={busy}
                 type="file"
+                accept=".pdf,.docx,.txt,.md,.jpg,.jpeg,.png"
                 onChange={(e) => {
                   const file = e.target.files[0];
                   if (file) {
@@ -420,6 +549,7 @@ function Case({ user, id, run, refresh, edit }) {
           ) : (
             <p>Evidence is locked after intake. Add new facts in Research.</p>
           )}
+          {user.pilot && busy && <p role="status">Checking your documents…</p>}
           {c.documents.map((d) => (
             <article className="row" key={d.id}>
               <a href={"/api/" + url + "/documents/" + d.id}>
@@ -444,13 +574,13 @@ function Case({ user, id, run, refresh, edit }) {
           Complete a research turn to see reports and authorities.
         </section>
       ) : (
-        <Reports {...{ tab, c, user, url, action, run }} />
+        <Reports {...{ tab, c, user, url, action, run, busy }} />
       )}
     </main>
   );
 }
 
-function Reports({ tab, c, user, url, action, run }) {
+function Reports({ tab, c, user, url, action, run, busy }) {
   const [rid, R] = state(""),
     [draft, D] = state(null),
     [item, H] = state(null);
@@ -544,6 +674,7 @@ function Reports({ tab, c, user, url, action, run }) {
           />
           <div className="row">
             <button
+              disabled={busy}
               onClick={() => action(() => api(path, "PUT", { text: value }))}
             >
               Save edits
@@ -586,7 +717,7 @@ function Reports({ tab, c, user, url, action, run }) {
               required
               placeholder="Explain the correction…"
             />
-            <button>Record feedback</button>
+            <button disabled={busy}>Record feedback</button>
           </form>
           {r.feedback.map((x, i) => (
             <article key={i}>
@@ -598,4 +729,11 @@ function Reports({ tab, c, user, url, action, run }) {
     </section>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+if (
+  location.protocol !== "https:" &&
+  !["localhost", "127.0.0.1"].includes(location.hostname)
+) {
+  location.replace("https://" + location.host + "/");
+} else {
+  createRoot(document.getElementById("root")).render(<App />);
+}

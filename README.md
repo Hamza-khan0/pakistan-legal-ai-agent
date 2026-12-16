@@ -4,6 +4,8 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
+For one invited reviewer on another laptop, follow the [private lawyer trial guide](docs/pilot.md). The Windows host approves each browser locally. Use fictional or fully anonymised material only.
+
 Open the [Daftar application guide](docs/workspace.md) for the local FastAPI and React workspace, account setup, case management and browser tests.
 
 The [Milestone 3 PH-RAG guide](docs/hybrid.md) covers the five retrieval channels, local vector setup, candidate fusion, full-source inspection and held-out measurements.

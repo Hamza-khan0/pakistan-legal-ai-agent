@@ -56,7 +56,8 @@ def choice(*values):
 class Models:
     """The chat model for each role, as named in the environment (which .env fills in)."""
 
-    def __init__(self, env=None):
+    def __init__(self, env=None, *, meter=None):
+        self.meter = meter
         env = os.environ if env is None else env
         default = (env.get("LEGAL_AI_LLM") or "").strip()
         self.names = {role: (env.get(f"LEGAL_AI_LLM_{role.upper()}") or "").strip() or default for role in ROLES}
@@ -83,6 +84,8 @@ class Models:
             if name not in self._chat:
                 from langchain.chat_models import init_chat_model
                 options = {"max_tokens": self.max_tokens}
+                if self.meter:
+                    options.update(max_retries=0, timeout=240)
                 if self.effort and name.partition(":")[0] in EFFORT:
                     options["reasoning_effort"] = self.effort
                 try:
@@ -111,7 +114,10 @@ class Models:
                 messages[0] = SystemMessage(content=[{"type": "text", "text": messages[0].content,
                                                       "cache_control": {"type": "ephemeral"}}])
             try:
-                reply = model.invoke(messages, config)
+                if self.meter:
+                    reply = self.meter.invoke(lambda: model.invoke(messages, config), self.max_tokens)
+                else:
+                    reply = model.invoke(messages, config)
             except Exception as error:
                 raise LLMError(f"The {label} step failed on {self.names[role]}: {type(error).__name__}: {error}") from None
             raw = reply["raw"]

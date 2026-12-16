@@ -74,8 +74,9 @@ def test_workspace(tmp_path):
 
 
 if __name__ == "__main__":
+    import os
     import tempfile
     from pathlib import Path
     import uvicorn
     with tempfile.TemporaryDirectory() as folder:
-        uvicorn.run(create_app(Path(folder), Engine()), host="127.0.0.1", port=8766)
+        uvicorn.run(create_app(Path(folder), Engine()), host="127.0.0.1", port=int(os.getenv("DAFTAR_TEST_PORT", "8766")))

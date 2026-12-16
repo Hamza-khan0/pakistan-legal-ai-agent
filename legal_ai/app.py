@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import config, review
 from .workspace import Workspace, digest
@@ -36,22 +37,36 @@ class Feedback(Text):
     target: str | None = None
 
 
-def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
+def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pilot=None):
     app = FastAPI(docs_url=None, redoc_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
-    ws = Workspace(root, engine)
+    hosts = [pilot.host] if pilot else ["localhost", "127.0.0.1", "testserver"]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
+    if pilot:
+        root = pilot.root / "workspace"
+        app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=4)
+    ws = Workspace(root, engine, pilot=pilot)
     app.state.workspace = ws
 
     @app.middleware("http")
     async def protect(request: Request, next_handler):
         if request.method != "GET" and request.headers.get("x-workspace") != "1":
             return Response(status_code=403)
-        response = await next_handler(request)
+        response = await pilot.guard(request) if pilot else None
+        if response is None:
+            response = await next_handler(request)
+        if pilot:
+            response.headers.update({"Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                                     "Strict-Transport-Security": "max-age=86400",
+                                     "Permissions-Policy": "microphone=(), camera=(), geolocation=()"})
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                                  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"})
+        if pilot and request.url.path.startswith("/assets/") and response.status_code == 200:
+            response.headers["Cache-Control"] = "private, max-age=3600, immutable"
         return response
 
     def owner(request: Request):
+        if pilot:
+            return pilot.owner(request)
         with ws.db() as db:
             row = db.execute("SELECT owner FROM sessions WHERE id=? AND expires>?",
                              (digest(request.cookies.get("session", "")), time.time())).fetchone()
@@ -60,31 +75,70 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
         return row[0]
 
     @app.get("/api/setup")
-    def setup():
+    def setup(request: Request):
+        if pilot:
+            with pilot.lock:
+                if pilot.matches(request) and pilot.state() == "pending":
+                    return {"pending": pilot.code}
+            return False
         with ws.db() as db:
             return not db.execute("SELECT 1 FROM users").fetchone()
 
     @app.post("/api/login")
     def login(body: Credentials, response: Response):
+        if pilot:
+            return pilot.login(body, response)
         token = ws.login(body.name, body.password, body.create, bootstrap=True)
         response.set_cookie("session", token, httponly=True, samesite="strict", max_age=28800)
         return body.name
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response):
+        if pilot:
+            return pilot.logout(request, response)
         with ws.db() as db:
             db.execute("DELETE FROM sessions WHERE id=?", (digest(request.cookies.get("session", "")),))
         response.delete_cookie("session")
+
+    if pilot:
+        @app.get("/api/reachable")
+        def reachable():
+            return pilot.proof
+
+        @app.get("/api/access")
+        def access(request: Request):
+            with pilot.lock:
+                if not pilot.matches(request):
+                    return {"state": "expired"}
+                return {"state": pilot.state(), "code": pilot.code}
+
+        @app.get("/api/usage")
+        def usage(user=Depends(owner)):
+            from .pilot import LIMITS
+            return dict(today=pilot.meter.status(), limits=LIMITS, budget=pilot.meter.limit,
+                        blocked=pilot.meter.blocked)
+
+        @app.get("/api/cases/{cid}/progress")
+        def progress(cid: str, user=Depends(owner)):
+            # Keep the full reports and source text off the polling path.
+            with ws.db() as db:
+                row = db.execute("""SELECT json_extract(data,'$.status'),json_extract(data,'$.stage')
+                                  FROM cases WHERE owner=? AND id=?""", (user,cid)).fetchone()
+            if not row:
+                raise HTTPException(404, "Case unavailable")
+            return {"status": row[0], "stage": row[1]}
 
     @app.get("/api/cases")
     def cases(user=Depends(owner)):
         with ws.db() as db:
             rows = db.execute("""SELECT id,json_extract(data,'$.title'),json_extract(data,'$.status'),
-                             json_extract(data,'$.archived') FROM cases WHERE owner=? ORDER BY modified DESC""", (user,))
-            return dict(user=user, kinds=review.KINDS, cases=[dict(id=i,title=t,status=s,archived=bool(a)) for i,t,s,a in rows])
+                             json_extract(data,'$.archived') FROM cases WHERE owner=? ORDER BY modified DESC""", (user,)).fetchall()
+        return dict(user=user, pilot=bool(pilot), kinds=review.KINDS, cases=[dict(id=i,title=t,status=s,archived=bool(a)) for i,t,s,a in rows])
 
     @app.post("/api/cases")
     def create(body: Matter, user=Depends(owner)):
+        if pilot:
+            pilot.meter.take("cases")
         cid = uuid4().hex
         data = dict(**body.model_dump(), id=cid, thread=uuid4().hex, messages=[], documents=[],
                     reports=[], status="new", stage="")
@@ -100,6 +154,11 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
             for report in data["reports"]:
                 result = report.pop("result")
                 report["sources"] = result["evidence"]["authorities"]
+                if pilot:
+                    # The viewer already retrieves the chosen passage on demand.
+                    report["sources"] = {key: {"citation": source["citation"],
+                                               "excluded_only": source.get("excluded_only", False)}
+                                         for key, source in report["sources"].items()}
                 report["status"] = result["memo"]["status"]
             return data
 
@@ -111,19 +170,30 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
             data.update(body.model_dump())
 
     @app.post("/api/cases/{cid}/documents")
-    def upload(cid: str, file: UploadFile, user=Depends(owner)):
+    def upload(cid: str, request: Request, file: UploadFile, user=Depends(owner)):
         name = re.sub(r"[^a-zA-Z0-9 ._-]", "_", file.filename or "").strip(". ")
         if len(name)>120 or Path(name).is_reserved() or Path(name).suffix.lower() not in {".pdf",".docx",".txt",".md",".png",".jpg",".jpeg"}:
             raise HTTPException(400, "Use PDF, DOCX, TXT, MD, PNG or JPEG")
         if not file.size or file.size > 20*1024**2:
             raise HTTPException(413, "Choose a nonempty file up to 20 MB")
+        payload = file.file.read()
+        if pilot:
+            from .pilot_upload import inspect_upload
+            with ws.case(user, cid) as data:
+                if data["status"] != "new":
+                    raise HTTPException(409, "Intake closed")
+            pilot.meter.take("uploads")
+            inspect_upload(pilot, name, payload)
+            pilot.owner(request)
         with ws.case(user, cid, True) as data:
-            if data["status"] != "new" or any(d["name"] == name for d in data["documents"]):
+            if pilot and (len(data["documents"]) >= 10 or sum(d["size"] for d in data["documents"]) + file.size > 50 * 1024**2):
+                raise HTTPException(413, "Limit of ten files and 50 MB per case.")
+            if data["status"] != "new" or any(d["name"].casefold() == name.casefold() for d in data["documents"]):
                 raise HTTPException(409, "Intake closed or filename already used")
             did = uuid4().hex
             folder = root / cid / did
             folder.mkdir(parents=True)
-            (folder / name).write_bytes(file.file.read())
+            (folder / name).write_bytes(payload)
             data["documents"].append(dict(id=did,name=name,size=file.size))
 
     @app.api_route("/api/cases/{cid}/documents/{did}", methods=["GET","DELETE"])
@@ -144,6 +214,8 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
 
     @app.post("/api/cases/{cid}/messages", status_code=202)
     def send(cid: str, body: Text, user=Depends(owner)):
+        if pilot and (not body.text.strip() or len(body.text)>32000):
+            raise HTTPException(400, "Enter up to 32,000 characters.")
         ws.queue(user,cid,body.text)
 
     def find(data, rid):
@@ -159,6 +231,8 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None):
 
     @app.post("/api/cases/{cid}/reports/{rid}/feedback")
     def feedback(cid: str, rid: str, body: Feedback, user=Depends(owner)):
+        if pilot and (len(body.text)>4000 or len(body.target or "")>180):
+            raise HTTPException(400, "Shorten the feedback or paragraph reference.")
         with ws.case(user,cid,True) as data:
             report = find(data,rid)
             try:

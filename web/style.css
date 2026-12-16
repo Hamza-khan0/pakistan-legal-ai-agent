@@ -141,6 +141,7 @@ small {
   grid-template-columns: 250px minmax(0, 1fr);
 }
 aside {
+  overflow-y: auto;
   background: #103c36;
   color: #fffdf5;
   position: sticky;
@@ -150,6 +151,19 @@ aside {
   flex-direction: column;
   padding: 32px 20px;
   gap: 9px;
+}
+.pilot {
+  font-size: 12px;
+  padding: 10px;
+  background: #ffffff10;
+  border-radius: 8px;
+}
+.pilot p {
+  margin: 5px 0;
+}
+.approval {
+  font: 32px monospace;
+  letter-spacing: 5px;
 }
 aside small {
   color: #a4c3b9;
