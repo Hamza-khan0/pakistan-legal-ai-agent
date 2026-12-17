@@ -19,6 +19,30 @@ from .pilot import Pilot
 VERSION = "2026.12.0"
 SHA256 = "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba"
 MAX_HOURS = 8
+LINK_WAIT = 300     # seconds to wait for a new public link to become reachable
+REDIRECTS = {301, 302, 303, 307, 308}
+
+
+def link_state(response, proof, locked):
+    """Whether the public link is live: "ready" or "wait".
+
+    Every response from this instance carries X-Daftar-Instance. Without the email lock, the link is
+    ready when it returns this instance's proof. With the lock, Cloudflare Access must answer first,
+    by redirecting to its sign-in page or refusing; if this instance answers directly, the lock is
+    missing and the link must not be shared."""
+    if response is None:
+        return "wait"
+    ours = response.headers.get("x-daftar-instance") == proof
+    if not locked:
+        return "ready" if ours and response.status_code == 200 and response.text == '"' + proof + '"' else "wait"
+    if ours:
+        raise RuntimeError("Cloudflare served the trial without the email lock. This link was not shared.")
+    where = response.headers.get("location", "")
+    if response.status_code in REDIRECTS and ("cloudflareaccess.com" in where or "/cdn-cgi/access/" in where):
+        return "ready"
+    if response.status_code in (401, 403) and response.headers.get("server", "").lower() == "cloudflare":
+        return "ready"
+    return "wait"
 
 
 class Tunnel:
@@ -29,6 +53,7 @@ class Tunnel:
         self.sock.bind(("127.0.0.1", 0))
         self.closed = threading.Event()
         self.ready = threading.Event()
+        self.waiting = ""       # progress shown in the host window while the link is checked
 
     def cloudflare(self):
         exe = Path(os.environ["LOCALAPPDATA"]) / "DaftarPilot" / "bin" / f"cloudflared-{VERSION}.exe"
@@ -109,19 +134,24 @@ class Tunnel:
                 raise RuntimeError("Tunnel failed to connect. Close and restart the pilot.")
             time.sleep(.2)
         url = "https://" + host
-        if not os.getenv("DAFTAR_PILOT_EMAIL","").strip():
-            import httpx
-            for _ in range(6):
-                try:
-                    check = httpx.get(url + "/api/reachable", timeout=8, trust_env=False)
-                    if check.status_code == 200 and check.text == '"' + self.pilot.proof + '"':
-                        break
-                except httpx.HTTPError:
-                    pass
-                if self.closed.wait(3):
-                    raise RuntimeError("The temporary connection closed.")
-            else:
-                raise RuntimeError("The HTTPS link did not reach this instance. Check DNS or try another relay.")
+        # Show the link only once it works from the internet. New Cloudflare links can take minutes.
+        import httpx
+        locked = not ssh and bool(os.getenv("DAFTAR_PILOT_EMAIL", "").strip())
+        deadline = time.monotonic() + LINK_WAIT
+        while True:
+            try:
+                response = httpx.get(url + "/api/reachable", timeout=8, trust_env=False, follow_redirects=False)
+            except httpx.HTTPError:
+                response = None
+            if link_state(response, self.pilot.proof, locked) == "ready":
+                break
+            left = int(deadline - time.monotonic())
+            if left <= 0:
+                raise RuntimeError("The new link is not reachable yet. Close, wait a few minutes and start again. "
+                                   "Check www.cloudflarestatus.com for problems.")
+            self.waiting = f"Waiting for the link to go live ({left // 60}:{left % 60:02d} left). Do not send it yet."
+            if self.closed.wait(5):
+                raise RuntimeError("The temporary connection closed.")
         return url
 
     def stop(self):
@@ -159,7 +189,8 @@ def main():
     frame.pack()
     ttk.Label(frame, text="Private lawyer trial", font=("Segoe UI", 19)).pack(anchor="w")
     ttk.Label(frame, text="Host only   /   Do not share this window", foreground="#966021").pack(anchor="w")
-    ttk.Label(frame, text="The selected provider handles HTTPS traffic. Use test data only.",
+    ttk.Label(frame, text="Cloudflare carries the traffic and Anthropic processes the research.\n"
+              "Only the invited email address can open the link.",
               padding=(0,12,0,4)).pack(anchor="w")
     choices = ttk.Frame(frame)
     choices.pack(fill="x")
@@ -193,8 +224,8 @@ def main():
     deny.pack(side="left")
     ttk.Label(frame, textvariable=status, foreground="#116052", padding=(0,16,0,5)).pack(anchor="w")
     ttk.Label(frame, textvariable=stats).pack(anchor="w")
-    ttk.Label(frame, text="Fictional or fully anonymised material only. Research uses Anthropic.\n"
-              "This link expires in 8 hours. Closing ends access. Files remain on this PC.",
+    ttk.Label(frame, text="Client files are stored encrypted on this PC, readable only from this Windows account.\n"
+              "This link expires in 8 hours. Closing ends access. Erase the trial when it is over.",
               padding=(0,12)).pack(anchor="w")
 
     def close():
@@ -217,6 +248,8 @@ def main():
             if not KNOWLEDGE.is_file() or not all((p / "model.safetensors").is_file()
                     for p in (MODEL1_BUNDLE, MODEL2_BUNDLE, MODEL3_BUNDLE)):
                 raise RuntimeError("Missing trained model or library. See docs/pilot.md.")
+            if tracing():
+                raise RuntimeError("Turn off LangSmith tracing. Client material must not leave for a tracing service.")
             notices.put(tunnel.open(root, relay=relay))
         except Exception as exc:
             notices.put(str(exc) if type(exc) is RuntimeError else "Startup failed. Check local configuration.")
@@ -225,9 +258,11 @@ def main():
             button.configure(state="disabled")
         status.set("Checking the temporary link via " + relay + "…")
         threading.Thread(target=start, args=(relay,), daemon=True).start()
-    if not os.getenv("DAFTAR_PILOT_EMAIL"):
-        ttk.Button(choices, text="Start via localhost.run", command=lambda: launch("localhost.run")).pack(side="left")
-    ttk.Button(choices, text="Start via Cloudflare", command=lambda: launch("cloudflare")).pack(side="left", padx=8)
+    # Real client files: only Cloudflare, and only for the invited reviewer's email address.
+    if os.getenv("DAFTAR_PILOT_EMAIL", "").strip():
+        ttk.Button(choices, text="Start via Cloudflare", command=lambda: launch("cloudflare")).pack(side="left")
+    else:
+        status.set("Add DAFTAR_PILOT_EMAIL=<your friend's email> to .env, then restart.")
     end = time.monotonic() + MAX_HOURS * 3600
     def tick():
         try:
@@ -243,6 +278,8 @@ def main():
             password.set(tunnel.pilot.password)
         if time.monotonic() >= end or (link.get() and (tunnel.closed.is_set() or tunnel.server.should_exit)):
             close()
+        if not link.get() and tunnel.waiting:
+            status.set(tunnel.waiting)
         if link.get():
             gate = tunnel.pilot
             state = gate.state()
@@ -263,5 +300,41 @@ def main():
     win.mainloop()
 
 
+def erase(root=None):
+    """Permanently delete the reviewer's trial data. Run from a console while the host window is closed."""
+    import shutil
+    import msvcrt
+    from .pilot_vault import KEY_FILE
+    root = root or Path(os.environ["LOCALAPPDATA"]) / "DaftarPilot" / "reviewer"
+    if not root.exists():
+        print("No trial data found.")
+        return
+    lock = (root / "pilot.lock").open("a+b")
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print("Close the Daftar host window first.")
+        return
+    print(f"This permanently deletes every case, document, report and note in\n  {root}\n"
+          "It cannot be undone. Type ERASE to continue.")
+    if input("> ").strip() != "ERASE":
+        print("Nothing was deleted.")
+        return
+    # Destroy the key first: any copy left in a backup or the recycle bin stays unreadable.
+    key = root / KEY_FILE
+    if key.exists():
+        key.write_bytes(os.urandom(key.stat().st_size))
+        key.unlink()
+    lock.close()
+    shutil.rmtree(root)
+    print("Trial data erased.")
+
+
+def tracing():
+    names = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+    return any(os.getenv(name, "").strip().lower() in {"1", "true", "yes"} for name in names)
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    erase() if "--erase" in sys.argv[1:] else main()

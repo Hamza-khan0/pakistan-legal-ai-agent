@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -25,6 +26,8 @@ def password_hash(password, salt):
 class Workspace:
     def __init__(self, root, engine=None, *, pilot=None):
         self.pilot = pilot
+        # The trial encrypts every saved case and document. The regular workspace does not.
+        self.vault = pilot.vault if pilot else None
         self._job_lock = threading.Lock()
         root.mkdir(parents=True, exist_ok=True)
         self.root, self.engine = root, engine
@@ -36,8 +39,51 @@ class Workspace:
                 CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,owner TEXT,modified REAL,data TEXT);
                 CREATE INDEX IF NOT EXISTS owned ON cases(owner, modified);
             """)
-            db.execute("""UPDATE cases SET data=json_set(data,'$.status','failed','$.stage','Interrupted. Retry to resume.')
-                          WHERE json_extract(data,'$.status')='running'""")
+            if not self.vault:
+                db.execute("""UPDATE cases SET data=json_set(data,'$.status','failed','$.stage','Interrupted. Retry to resume.')
+                              WHERE json_extract(data,'$.status')='running'""")
+            else:
+                for cid, raw in db.execute("SELECT id,data FROM cases").fetchall():
+                    data = self.load(raw)
+                    if data["status"] == "running":
+                        data.update(status="failed", stage="Interrupted. Retry to resume.")
+                        db.execute("UPDATE cases SET data=? WHERE id=?", (self.dump(data), cid))
+
+    def load(self, raw):
+        return json.loads(self.vault.open_text(raw, b"case") if self.vault else raw)
+
+    def dump(self, data):
+        text = json.dumps(data)
+        return self.vault.seal_text(text, b"case") if self.vault else text
+
+    def summaries(self, owner):
+        """(id, title, status, archived) for each of the owner's cases, newest first."""
+        with self.db() as db:
+            if not self.vault:
+                return db.execute("""SELECT id,json_extract(data,'$.title'),json_extract(data,'$.status'),
+                                     json_extract(data,'$.archived') FROM cases WHERE owner=? ORDER BY modified DESC""",
+                                  (owner,)).fetchall()
+            rows = db.execute("SELECT id,data FROM cases WHERE owner=? ORDER BY modified DESC", (owner,)).fetchall()
+        return [(cid, d["title"], d["status"], d.get("archived")) for cid, d in ((cid, self.load(raw)) for cid, raw in rows)]
+
+    def document_path(self, cid, doc):
+        # Encrypted documents are stored under a neutral name, so file names stay private too.
+        return self.root / cid / doc["id"] / ("sealed" if self.vault else doc["name"])
+
+    def write_document(self, cid, doc, payload):
+        path = self.document_path(cid, doc)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.vault.seal(payload, b"document") if self.vault else payload)
+
+    def read_document(self, path):
+        """The document at a path handed to the research engine. Encrypted copies are opened in memory."""
+        path = Path(path)
+        if not self.vault:
+            return path.read_bytes()
+        return self.vault.open((path.parent / "sealed").read_bytes(), b"document")
+
+    def seal_line(self, line):
+        return self.vault.seal_text(line, b"feedback")
 
     @contextmanager
     def db(self):
@@ -74,10 +120,10 @@ class Workspace:
             row = db.execute("SELECT data FROM cases WHERE owner=? AND id=?", (owner, cid)).fetchone()
             if not row:
                 raise HTTPException(404, "Case unavailable")
-            data = json.loads(row[0])
+            data = self.load(row[0])
             yield data
             if write:
-                db.execute("UPDATE cases SET data=?,modified=? WHERE id=?", (json.dumps(data), time.time(), cid))
+                db.execute("UPDATE cases SET data=?,modified=? WHERE id=?", (self.dump(data), time.time(), cid))
 
     def queue(self, owner, cid, message):
         if self.pilot and not self._job_lock.acquire(blocking=False):
@@ -112,6 +158,9 @@ class Workspace:
             if self.engine is None:
                 from .system import LegalSystem
                 self.engine = self.pilot.load() if self.pilot else LegalSystem.load()
+            if self.vault:
+                self.engine.open_file = self.read_document
+                self.engine.feedback_seal = self.seal_line
             snap = self.engine.snapshot(thread)
             message = case["pending"]
             if snap["status"] == "new":

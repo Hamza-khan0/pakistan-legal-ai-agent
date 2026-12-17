@@ -6,12 +6,15 @@ from legal_ai.app import create_app
 
 class Engine:
     status = "new"
+    open_file = None        # set by the trial workspace to read its encrypted documents
+    feedback_seal = None
 
     def snapshot(self, thread):
         return {"status": self.status}
 
     def start(self, **options):
-        assert options["files"][0].read_text() == "Example"
+        read = self.open_file or (lambda path: path.read_bytes())
+        assert read(options["files"][0]) == b"Example"
         yield dict(type="stage_started", label="Reading case")
         self.status = "waiting"
         yield dict(type="question", questions=["When was the notice served?"])

@@ -140,8 +140,10 @@ def _target(result, target):
     return None
 
 
-def record_feedback(result, kind, note, target=None, reviewer=None, path=None):
-    """Append one piece of lawyer feedback on a system result. Returns the stored entry."""
+def record_feedback(result, kind, note, target=None, reviewer=None, path=None, seal=None):
+    """Append one piece of lawyer feedback on a system result. Returns the stored entry.
+
+    `seal` turns each stored line into ciphertext, for the encrypted trial workspace."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of: {', '.join(KINDS)}")
     if not note or not note.strip():
@@ -157,8 +159,9 @@ def record_feedback(result, kind, note, target=None, reviewer=None, path=None):
     }
     path = Path(path or paths.FEEDBACK)
     path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(entry, ensure_ascii=False)
     with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        file.write((seal(line) if seal else line) + "\n")
     return entry
 
 

@@ -4,7 +4,7 @@ A research project for an AI assistant that helps lawyers investigate Pakistani 
 
 ## Project status
 
-For one invited reviewer on another laptop, follow the [private lawyer trial guide](docs/pilot.md). The Windows host approves each browser locally. Use fictional or fully anonymised material only.
+For one invited reviewer on another laptop, follow the [private lawyer trial guide](docs/pilot.md). The Windows host approves each browser locally. Only the invited email address can open the link, and everything the reviewer saves is encrypted on the host.
 
 Open the [Daftar application guide](docs/workspace.md) for the local FastAPI and React workspace, account setup, case management and browser tests.
 

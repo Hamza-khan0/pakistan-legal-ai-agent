@@ -93,9 +93,12 @@ class Meter:
 class Pilot:
     """One password per launch, one pending browser, one approved session."""
 
-    def __init__(self, root, host, scanner=None):
+    def __init__(self, root, host, scanner=None, vault=None):
+        from .pilot_vault import Vault
         self.root, self.host = root, host
         self.root.mkdir(parents=True, exist_ok=True)
+        # Everything the reviewer saves is encrypted with this key.
+        self.vault = vault or Vault(root)
         self.meter = Meter(root / "usage.sqlite")
         self.password = secrets.token_urlsafe(18)
         self.proof = secrets.token_urlsafe(24)
@@ -111,7 +114,7 @@ class Pilot:
         models = Models(meter=self.meter)
         if set(models.names.values()) != {MODEL} or not 0 < models.max_tokens <= 32000:
             raise ValueError("Pilot requires the reviewed model and output limit")
-        return LegalSystem.load(models=models, checkpointer=saver(self.root / "runs.sqlite"),
+        return LegalSystem.load(models=models, checkpointer=saver(self.root / "runs.sqlite", serde=self.vault.serde()),
                                 feedback_path=self.root / "feedback.jsonl")
 
     def state(self):

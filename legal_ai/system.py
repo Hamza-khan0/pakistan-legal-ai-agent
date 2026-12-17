@@ -70,13 +70,15 @@ def extend(current, new):
     return [] if new is None else [*(current or []), *new]
 
 
-def saver(path=None):
-    """A checkpointer that keeps case runs in a SQLite file, so they survive a restart."""
+def saver(path=None, serde=None):
+    """A checkpointer that keeps case runs in a SQLite file, so they survive a restart.
+
+    `serde` can encrypt what is saved, as the private trial does."""
     import sqlite3
     from langgraph.checkpoint.sqlite import SqliteSaver
     path = Path(path or paths.RUNS)
     path.parent.mkdir(parents=True, exist_ok=True)
-    return SqliteSaver(sqlite3.connect(path, check_same_thread=False))
+    return SqliteSaver(sqlite3.connect(path, check_same_thread=False), serde=serde)
 
 
 class CaseState(TypedDict, total=False):
@@ -125,6 +127,9 @@ class LegalSystem:
         self.recorder, self.team, self.verifier = recorder(models), agents.team(models), verifier(models)
         self.checkpointer = checkpointer if checkpointer is not None else InMemorySaver()
         self.feedback_path = feedback_path
+        # The trial workspace sets these to read encrypted documents and to encrypt feedback lines.
+        self.open_file = None
+        self.feedback_seal = None
         self.graph = self.build().compile(checkpointer=self.checkpointer)
 
     @classmethod
@@ -179,7 +184,7 @@ class LegalSystem:
 
     # ------------------------------------------------------------------ nodes: understand the case
     def read_inputs(self, state):
-        return {"pages": [asdict(p) for p in read_inputs(state.get("files") or (), state.get("text"))]}
+        return {"pages": [asdict(p) for p in read_inputs(state.get("files") or (), state.get("text"), open_file=self.open_file)]}
 
     def case_record(self, state):
         pages = [SourcePage(**p) for p in state["pages"]]
@@ -339,9 +344,11 @@ class LegalSystem:
         elif kind == "feedback":
             note, target = asked["note"].strip() or message, asked["target"].strip() or None
             try:
-                record_feedback(result, asked["feedback_kind"], note, target, path=self.feedback_path)
+                record_feedback(result, asked["feedback_kind"], note, target, path=self.feedback_path,
+                                seal=self.feedback_seal)
             except ValueError:          # the target named is not in this report: keep the correction without it
-                record_feedback(result, asked["feedback_kind"], note, None, path=self.feedback_path)
+                record_feedback(result, asked["feedback_kind"], note, None, path=self.feedback_path,
+                                seal=self.feedback_seal)
         else:
             update["route"] = "other"
         return update

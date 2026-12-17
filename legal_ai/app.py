@@ -1,5 +1,4 @@
 """Same-origin API and compiled React assets for a local legal workspace."""
-import json
 import re
 import time
 from pathlib import Path
@@ -57,7 +56,9 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
         if pilot:
             response.headers.update({"Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
                                      "Strict-Transport-Security": "max-age=86400",
-                                     "Permissions-Policy": "microphone=(), camera=(), geolocation=()"})
+                                     "Permissions-Policy": "microphone=(), camera=(), geolocation=()",
+                                     # Lets the host tell this instance's answers from the email lock's.
+                                     "X-Daftar-Instance": pilot.proof})
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                                  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"})
         if pilot and request.url.path.startswith("/assets/") and response.status_code == 200:
@@ -120,19 +121,13 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
 
         @app.get("/api/cases/{cid}/progress")
         def progress(cid: str, user=Depends(owner)):
-            # Keep the full reports and source text off the polling path.
-            with ws.db() as db:
-                row = db.execute("""SELECT json_extract(data,'$.status'),json_extract(data,'$.stage')
-                                  FROM cases WHERE owner=? AND id=?""", (user,cid)).fetchone()
-            if not row:
-                raise HTTPException(404, "Case unavailable")
-            return {"status": row[0], "stage": row[1]}
+            # Keep the full reports and source text off the polling response.
+            with ws.case(user, cid) as data:
+                return {"status": data["status"], "stage": data["stage"]}
 
     @app.get("/api/cases")
     def cases(user=Depends(owner)):
-        with ws.db() as db:
-            rows = db.execute("""SELECT id,json_extract(data,'$.title'),json_extract(data,'$.status'),
-                             json_extract(data,'$.archived') FROM cases WHERE owner=? ORDER BY modified DESC""", (user,)).fetchall()
+        rows = ws.summaries(user)
         return dict(user=user, pilot=bool(pilot), kinds=review.KINDS, cases=[dict(id=i,title=t,status=s,archived=bool(a)) for i,t,s,a in rows])
 
     @app.post("/api/cases")
@@ -143,7 +138,7 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
         data = dict(**body.model_dump(), id=cid, thread=uuid4().hex, messages=[], documents=[],
                     reports=[], status="new", stage="")
         with ws.db() as db:
-            db.execute("INSERT INTO cases VALUES(?,?,?,?)", (cid,user,time.time(),json.dumps(data)))
+            db.execute("INSERT INTO cases VALUES(?,?,?,?)", (cid,user,time.time(),ws.dump(data)))
         return cid
 
     @app.get("/api/cases/{cid}")
@@ -190,11 +185,9 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
                 raise HTTPException(413, "Limit of ten files and 50 MB per case.")
             if data["status"] != "new" or any(d["name"].casefold() == name.casefold() for d in data["documents"]):
                 raise HTTPException(409, "Intake closed or filename already used")
-            did = uuid4().hex
-            folder = root / cid / did
-            folder.mkdir(parents=True)
-            (folder / name).write_bytes(payload)
-            data["documents"].append(dict(id=did,name=name,size=file.size))
+            doc = dict(id=uuid4().hex,name=name,size=file.size)
+            ws.write_document(cid, doc, payload)
+            data["documents"].append(doc)
 
     @app.api_route("/api/cases/{cid}/documents/{did}", methods=["GET","DELETE"])
     def document(request: Request, cid: str, did: str, user=Depends(owner)):
@@ -202,8 +195,11 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
         with ws.case(user, cid, remove) as data:
             for doc in data["documents"]:
                 if doc["id"] == did:
-                    path = root / cid / did / doc["name"]
+                    path = ws.document_path(cid, doc)
                     if not remove:
+                        if ws.vault:
+                            return Response(ws.read_document(path), media_type="application/octet-stream",
+                                            headers={"Content-Disposition": f'attachment; filename="{doc["name"]}"'})
                         return FileResponse(path, filename=doc["name"], media_type="application/octet-stream")
                     if data["status"] != "new":
                         raise HTTPException(409, "Intake closed")
@@ -237,7 +233,8 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
             report = find(data,rid)
             try:
                 entry = review.record_feedback(report["result"],body.kind,body.text,body.target,user,
-                                               root / cid / "feedback.jsonl")
+                                               root / cid / "feedback.jsonl",
+                                               seal=ws.seal_line if ws.vault else None)
             except ValueError as exc:
                 raise HTTPException(400,str(exc)) from None
             report["feedback"].append(entry)

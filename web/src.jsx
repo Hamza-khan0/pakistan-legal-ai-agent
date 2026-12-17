@@ -178,8 +178,8 @@ function PilotUsage() {
     <div className="pilot">
       <strong>Private trial · Pakistan time</strong>
       <p>
-        Use invented or fully anonymised files only. Anthropic processes your
-        research.
+        Files are stored encrypted on the host PC. Anthropic processes your
+        research. Check every authority before relying on it.
       </p>
       {usage && (
         <>
@@ -523,9 +523,8 @@ function Case({ user, id, run, refresh, edit }) {
           <h2>Case documents</h2>
           {user.pilot && (
             <p>
-              Remove identifiers from names, content and metadata first. Scans
-              use English OCR. Add up to 10 files, 50 MB total, before starting
-              research.
+              Upload only what the research needs. Scans use English OCR. Add
+              up to 10 files, 50 MB total, before starting research.
             </p>
           )}
           {c.status === "new" ? (

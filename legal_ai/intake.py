@@ -35,23 +35,27 @@ def _ocr(image):
         raise ValueError(f"Could not read a scanned page ({error.__class__.__name__}). Install Tesseract OCR or supply the text.") from None
 
 
-def _pdf(path):
+def _pdf(name, payload):
     import fitz
     from PIL import Image
     pages = []
-    with fitz.open(path) as document:
+    with fitz.open(stream=payload, filetype="pdf") as document:
         for number, page in enumerate(document, 1):
             words, scanned = page.get_text().strip(), False
             if len(words) < OCR_BELOW and (not words or page.get_images()):
                 pixels = page.get_pixmap(dpi=200)
                 words, scanned = _ocr(Image.frombytes("RGB", (pixels.width, pixels.height), pixels.samples)), True
             if words:
-                pages.append(SourcePage(path.name, number, words, scanned))
+                pages.append(SourcePage(name, number, words, scanned))
     return pages
 
 
-def read_inputs(files=(), text=None):
-    """Text of every input, page by page. PDFs keep their text layer; scanned pages and images are read by OCR."""
+def read_inputs(files=(), text=None, open_file=None):
+    """Text of every input, page by page. PDFs keep their text layer; scanned pages and images are read by OCR.
+
+    `open_file(path)` returns a file's bytes. The trial workspace uses it to decrypt documents in memory."""
+    import io
+    read = open_file or (lambda p: Path(p).read_bytes())
     pages = []
     if text and text.strip():
         pages.append(SourcePage("statement", 1, text.strip()))
@@ -61,25 +65,26 @@ def read_inputs(files=(), text=None):
             raise ValueError(f"Duplicate source filename {path.name}. Give each document a distinct name.")
         filenames.add(path.name.casefold())
         kind = path.suffix.lower()
+        if kind not in {".pdf", ".docx", ".txt", ".md", *IMAGES}:
+            raise ValueError(f"Unsupported input: {path.name}. Supply PDF, DOCX, text or an image.")
+        payload = read(path)
         if kind == ".pdf":
-            pages += _pdf(path)
+            pages += _pdf(path.name, payload)
         elif kind in IMAGES:
             from PIL import Image
-            pages.append(SourcePage(path.name, 1, _ocr(Image.open(path)), True))
+            pages.append(SourcePage(path.name, 1, _ocr(Image.open(io.BytesIO(payload))), True))
         elif kind == ".docx":
             import docx
             from docx.table import Table
             blocks = []
-            for block in docx.Document(str(path)).iter_inner_content():
+            for block in docx.Document(io.BytesIO(payload)).iter_inner_content():
                 if isinstance(block, Table):
                     blocks.extend(" | ".join(cell.text for cell in row.cells) for row in block.rows)
                 else:
                     blocks.append(block.text)
             pages.append(SourcePage(path.name, 1, "\n".join(blocks).strip()))
-        elif kind in {".txt", ".md"}:
-            pages.append(SourcePage(path.name, 1, path.read_text(encoding="utf-8").strip()))
         else:
-            raise ValueError(f"Unsupported input: {path.name}. Supply PDF, DOCX, text or an image.")
+            pages.append(SourcePage(path.name, 1, payload.decode("utf-8-sig").strip()))
     pages = [p for p in pages if p.text]
     if not pages:
         raise ValueError("The case needs a statement of facts or at least one readable document.")
