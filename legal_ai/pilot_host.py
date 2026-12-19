@@ -9,6 +9,7 @@ import subprocess
 import sqlite3
 import threading
 import time
+from urllib.parse import urlsplit
 
 import uvicorn
 
@@ -28,7 +29,7 @@ def link_state(response, proof, locked):
 
     Every response from this instance carries X-Daftar-Instance. Without the email lock, the link is
     ready when it returns this instance's proof. With the lock, Cloudflare Access must answer first,
-    by redirecting to its sign-in page or refusing; if this instance answers directly, the lock is
+    by redirecting to its sign-in page. If this instance answers directly, the lock is
     missing and the link must not be shared."""
     if response is None:
         return "wait"
@@ -38,10 +39,19 @@ def link_state(response, proof, locked):
     if ours:
         raise RuntimeError("Cloudflare served the trial without the email lock. This link was not shared.")
     where = response.headers.get("location", "")
-    if response.status_code in REDIRECTS and ("cloudflareaccess.com" in where or "/cdn-cgi/access/" in where):
-        return "ready"
-    if response.status_code in (401, 403) and response.headers.get("server", "").lower() == "cloudflare":
-        return "ready"
+    if response.status_code in REDIRECTS:
+        try:
+            target = urlsplit(where)
+        except ValueError:
+            return "wait"
+        # Quick Tunnels use a separate sign-in service from named Access apps.
+        if target.scheme == "https" and target.username is None:
+            domain = target.netloc.lower()
+            if domain == "login.trycloudflare.com" and target.path == "/authorize":
+                return "ready"
+            if domain.endswith(".cloudflareaccess.com") and target.path.startswith("/cdn-cgi/access/"):
+                return "ready"
+    # A generic denial can also be an edge outage. Don't share it as a login.
     return "wait"
 
 
@@ -167,7 +177,7 @@ class Tunnel:
             self.sock.close()
 
 
-def main():
+def main(*, start_now=False, on_ready=None):
     import msvcrt
     import tkinter as tk
     from tkinter import messagebox, ttk
@@ -261,6 +271,8 @@ def main():
     # Real client files: only Cloudflare, and only for the invited reviewer's email address.
     if os.getenv("DAFTAR_PILOT_EMAIL", "").strip():
         ttk.Button(choices, text="Start via Cloudflare", command=lambda: launch("cloudflare")).pack(side="left")
+        if start_now:
+            win.after_idle(lambda: launch("cloudflare"))
     else:
         status.set("Add DAFTAR_PILOT_EMAIL=<your friend's email> to .env, then restart.")
     end = time.monotonic() + MAX_HOURS * 3600
@@ -276,6 +288,8 @@ def main():
                 close()
             link.set(result)
             password.set(tunnel.pilot.password)
+            if on_ready is not None:
+                on_ready(result, tunnel.pilot.password)
         if time.monotonic() >= end or (link.get() and (tunnel.closed.is_set() or tunnel.server.should_exit)):
             close()
         if not link.get() and tunnel.waiting:
@@ -337,4 +351,4 @@ def tracing():
 
 if __name__ == "__main__":
     import sys
-    erase() if "--erase" in sys.argv[1:] else main()
+    erase() if "--erase" in sys.argv[1:] else main(start_now="--start" in sys.argv[1:])

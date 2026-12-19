@@ -275,7 +275,12 @@ def test_link_shown_only_when_live_and_locked():
     assert link_state(httpx.Response(200, text='"' + proof + '"'), proof, False) == "wait"
     # With the lock, Cloudflare Access must answer, and this instance must never answer directly.
     assert link_state(access, proof, True) == "ready"
-    assert link_state(refused, proof, True) == "ready"
+    assert link_state(refused, proof, True) == "wait"
+    quick = "https://login.trycloudflare.com/authorize?state=example"
+    assert link_state(httpx.Response(302, headers={"location": quick}), proof, True) == "ready"
+    for bad in (quick.replace("https:", "http:"), quick.replace(".com/", ".com.example/"),
+                "https://example.org/?redirect=" + quick, "https://login.trycloudflare.com/other"):
+        assert link_state(httpx.Response(302, headers={"location": bad}), proof, True) == "wait"
     for leak in (served, httpx.Response(403, headers=ours), httpx.Response(302, headers={**ours, "location": "/"})):
         with pytest.raises(RuntimeError, match="without the email lock"):
             link_state(leak, proof, True)
