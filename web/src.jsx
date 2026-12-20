@@ -524,12 +524,12 @@ function Case({ user, id, run, refresh, edit }) {
           {user.pilot && (
             <p>
               Upload only what the research needs. Scans use English OCR. Add
-              up to 10 files, 50 MB total, before starting research.
+              up to 10 files, 500 MB total, before starting research.
             </p>
           )}
           {c.status === "new" ? (
             <label>
-              <Upload /> Add a file · PDF, DOCX, text or image · 20 MB max
+              <Upload /> Add a file · PDF, DOCX, text or image · 500 MB max
               <input
                 disabled={busy}
                 type="file"
@@ -537,6 +537,11 @@ function Case({ user, id, run, refresh, edit }) {
                 onChange={(e) => {
                   const file = e.target.files[0];
                   if (file) {
+                    if (file.size > 500 * 1024 ** 2) {
+                      e.target.value = "";
+                      run(() => { throw Error("Choose a file up to 500 MB."); });
+                      return;
+                    }
                     const form = new FormData();
                     form.append("file", file);
                     action(() => api(url + "/documents", "POST", form));

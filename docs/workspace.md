@@ -13,7 +13,7 @@ Open [Daftar](http://127.0.0.1:8765). Create the first account immediately on a 
 
 ## Workflow
 
-- Create a case. Set its jurisdiction, upload documents and check file names before sending the first message. Intake supports PDF, DOCX, text, Markdown, JPEG and PNG up to 20 MB each. Scans require Tesseract. Use trusted files only. The first message locks the document set and jurisdiction. Archiving only changes the list.
+- Create a case. Set its jurisdiction, upload documents and check file names before sending the first message. Intake supports PDF, DOCX, text, Markdown, JPEG and PNG up to 500 MB each. Scans require Tesseract. Use trusted files only. The first message locks the document set and jurisdiction. Archiving only changes the list.
 - Enter facts and objectives. Sending starts the existing [LangGraph system](system.md) and can incur provider charges. Configure the ignored .env, local model bundles and [retrieval indexes](hybrid.md) first. Only send material authorized for that provider. The application polls stage events every 1.2 seconds. Answer requests for clarification in the same thread. Retry resumes stopped graph checkpoints. Review interrupted turns before retrying since provider calls can repeat.
 - Ask follow-ups in Research. Each new report keeps its original Markdown. Save edits explicitly before leaving the tab. Export downloads the current editor contents and marks changed copies unverified. Changes do not revise model evidence or trigger verification.
 - Choose a report in Authorities to inspect excerpts, available full indexed text, source links and excluded records. Model-predicted stance requires review. Feedback may target original paragraph IDs or authority IDs. Each note records the account and remains unreviewed.

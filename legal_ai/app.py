@@ -169,20 +169,25 @@ def create_app(root=config.DATA / "Case Runs" / "workspace", engine=None, *, pil
         name = re.sub(r"[^a-zA-Z0-9 ._-]", "_", file.filename or "").strip(". ")
         if len(name)>120 or Path(name).is_reserved() or Path(name).suffix.lower() not in {".pdf",".docx",".txt",".md",".png",".jpg",".jpeg"}:
             raise HTTPException(400, "Use PDF, DOCX, TXT, MD, PNG or JPEG")
-        if not file.size or file.size > 20*1024**2:
-            raise HTTPException(413, "Choose a nonempty file up to 20 MB")
-        payload = file.file.read()
+        if not file.size or file.size > config.MAX_DOCUMENT_BYTES:
+            raise HTTPException(413, "Choose a nonempty file up to 500 MB")
+        payload = file.file
+        def check_capacity(data):
+            if len(data["documents"]) >= 10 or sum(d["size"] for d in data["documents"]) + file.size > config.MAX_DOCUMENT_BYTES:
+                raise HTTPException(413, "Limit of ten files and 500 MB per case.")
         if pilot:
             from .pilot_upload import inspect_upload
             with ws.case(user, cid) as data:
                 if data["status"] != "new":
                     raise HTTPException(409, "Intake closed")
+                check_capacity(data)
             pilot.meter.take("uploads")
+            payload = file.file.read()
             inspect_upload(pilot, name, payload)
             pilot.owner(request)
         with ws.case(user, cid, True) as data:
-            if pilot and (len(data["documents"]) >= 10 or sum(d["size"] for d in data["documents"]) + file.size > 50 * 1024**2):
-                raise HTTPException(413, "Limit of ten files and 50 MB per case.")
+            if pilot:
+                check_capacity(data)
             if data["status"] != "new" or any(d["name"].casefold() == name.casefold() for d in data["documents"]):
                 raise HTTPException(409, "Intake closed or filename already used")
             doc = dict(id=uuid4().hex,name=name,size=file.size)

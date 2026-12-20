@@ -4,6 +4,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DATA = REPO / "data"
+MAX_DOCUMENT_BYTES = 500 * 1024**2
 
 # .env at the top of the repository holds the API key and names the models. It is not committed.
 # A variable already set in the environment wins over the file.

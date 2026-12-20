@@ -2,6 +2,7 @@
 import hashlib
 import json
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -73,7 +74,13 @@ class Workspace:
     def write_document(self, cid, doc, payload):
         path = self.document_path(cid, doc)
         path.parent.mkdir(parents=True)
-        path.write_bytes(self.vault.seal(payload, b"document") if self.vault else payload)
+        if self.vault:
+            path.write_bytes(self.vault.seal(payload, b"document"))
+        elif isinstance(payload, bytes):
+            path.write_bytes(payload)
+        else:
+            with path.open("xb") as target:
+                shutil.copyfileobj(payload, target, length=1024**2)
 
     def read_document(self, path):
         """The document at a path handed to the research engine. Encrypted copies are opened in memory."""

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from . import config
 
 COOKIE = "__Host-daftar"
 PKT = timezone(timedelta(hours=5))
@@ -213,14 +214,14 @@ class Pilot:
                 return deny(415)
             if not upload and mime not in ("application/json", ""):
                 return deny(415)
-            limit = 20 * 1024**2 + 16384 if upload else 8192 if public else 512 * 1024
+            limit = config.MAX_DOCUMENT_BYTES + 16384 if upload else 8192 if public else 512 * 1024
             length = headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 9 or int(length) > limit:
                 return deny(413, "Request too large or missing size.")
             if headers.get("transfer-encoding") or headers.get("content-encoding"):
                 return deny(400)
-            # Starlette replays a cached body to the form parser. Uvicorn
-            # enforces the framing, including a single Content-Length.
-            if len(await request.body()) != int(length):
+            # Let Starlette spool large uploads to disk. Uvicorn enforces the
+            # declared length and the handler checks the parsed file size.
+            if not upload and len(await request.body()) != int(length):
                 return deny(400)
         return None
